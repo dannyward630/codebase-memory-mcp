@@ -1084,31 +1084,61 @@ static int walk_directory(svn_walk_t *walk, svn_work_stack_t *stack, const char 
     }
     (void)closedir(listing);
 #else
-    char absolute[CBM_SZ_4K];
-    cbm_dir_t *listing =
-        child_path(walk->root, relative, absolute, sizeof(absolute)) ? cbm_opendir(absolute) : NULL;
-    if (!listing) {
-        node_close(&directory);
-        return -1;
-    }
-    cbm_dirent_t *entry;
-    while (result == 0 && (entry = cbm_readdir(listing)) != NULL) {
-        const char *name = entry->name;
-        if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
-            continue;
-        }
-        if (!entry->is_dir && !name_is_indexable_file(name)) {
-            continue;
-        }
-        if (!child_path(relative, name, child, sizeof(child))) {
-            result = -1;
+    /* Enumerate the validated handle rather than opening the path again. */
+    union {
+        FILE_ID_BOTH_DIR_INFO align;
+        unsigned char bytes[CBM_SZ_16K];
+    } listing;
+    FILE_INFO_BY_HANDLE_CLASS info = FileIdBothDirectoryRestartInfo;
+    while (result == 0) {
+        if (!GetFileInformationByHandleEx(directory.handle, info, listing.bytes,
+                                          (DWORD)sizeof(listing.bytes))) {
+            result = GetLastError() == ERROR_NO_MORE_FILES ? 0 : -1;
             break;
         }
-        svn_node_t node;
-        svn_node_kind_t child_kind = open_contained(walk, child, &node);
-        result = visit_node(walk, stack, child, child_kind, &node);
+        info = FileIdBothDirectoryInfo;
+        size_t offset = 0;
+        const size_t header = offsetof(FILE_ID_BOTH_DIR_INFO, FileName);
+        for (;;) {
+            size_t remaining = sizeof(listing.bytes) - offset;
+            const FILE_ID_BOTH_DIR_INFO *entry = (const void *)(listing.bytes + offset);
+            size_t bytes = entry->FileNameLength;
+            if (!bytes || bytes > remaining - header || bytes % sizeof(wchar_t)) {
+                result = -1;
+                break;
+            }
+            char name[CBM_SZ_4K];
+            int count = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, entry->FileName,
+                                            (int)(bytes / sizeof(wchar_t)), name,
+                                            (int)sizeof(name) - 1, NULL, NULL);
+            if (!count) {
+                result = -1;
+                break;
+            }
+            name[count] = '\0';
+            if (strcmp(name, ".") != 0 && strcmp(name, "..") != 0 &&
+                ((entry->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+                 name_is_indexable_file(name))) {
+                if (!child_path(relative, name, child, sizeof(child))) {
+                    result = -1;
+                    break;
+                }
+                svn_node_t node;
+                svn_node_kind_t child_kind = open_contained(walk, child, &node);
+                result = visit_node(walk, stack, child, child_kind, &node);
+            }
+            size_t next = entry->NextEntryOffset;
+            if (result || !next) {
+                break;
+            }
+            if (next < header + bytes || next > remaining - header ||
+                next % _Alignof(FILE_ID_BOTH_DIR_INFO)) {
+                result = -1;
+                break;
+            }
+            offset += next;
+        }
     }
-    cbm_closedir(listing);
     node_close(&directory); /* held open while listing */
 #endif
     return result;

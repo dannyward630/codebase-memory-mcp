@@ -301,6 +301,27 @@ TEST(parse_rejects_entries_outside_the_root) {
 
 /* ── Tree walk ─────────────────────────────────────────────────── */
 
+TEST(walk_reads_all_batches_in_a_wide_directory) {
+    enum { FILE_COUNT = 180 };
+    wc_fixture_t fixture;
+    ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_wide"));
+    ASSERT_TRUE(wc_mkdir(&fixture, "wide"));
+    for (int i = 0; i < FILE_COUNT; i++) {
+        char relative[128];
+        snprintf(relative, sizeof(relative), "wide/ordinary-source-file-%03d.c", i);
+        ASSERT_TRUE(wc_write(&fixture, relative, "int value;\n"));
+    }
+    char directory[2048];
+    wc_path(&fixture, "wide", directory, sizeof(directory));
+    svn_entry_t entries[] = {{directory, "unversioned"}};
+    cbm_svn_observation_t observation = {0};
+    ASSERT_EQ(parse_entries(fixture.root, fixture.xml, entries, 1, &observation), CBM_SVN_PROBE_OK);
+    ASSERT_EQ(observation.candidate_count, FILE_COUNT);
+    ASSERT_EQ(observation.bytes_hashed, FILE_COUNT * (sizeof("int value;\n") - 1));
+    th_cleanup(fixture.base);
+    PASS();
+}
+
 TEST(walk_skips_discovery_excluded_candidate_directory) {
     wc_fixture_t fixture;
     ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_excluded"));
@@ -816,6 +837,7 @@ SUITE(svn_state) {
     RUN_TEST(parse_reads_svn_1_14_layout_with_nested_commit_and_lock);
     RUN_TEST(parse_empty_target_is_not_a_working_copy);
     RUN_TEST(parse_rejects_entries_outside_the_root);
+    RUN_TEST(walk_reads_all_batches_in_a_wide_directory);
     RUN_TEST(walk_skips_discovery_excluded_candidate_directory);
 #ifndef _WIN32
     RUN_TEST(walk_skips_and_counts_symlinks_without_following);
