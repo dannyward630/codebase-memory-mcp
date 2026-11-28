@@ -2,6 +2,7 @@
 #define CBM_SQLITE_WRITER_H
 
 #include <stdint.h>
+#include <stddef.h>
 
 // --- Input structs (flat, borrowed strings) ---
 
@@ -85,10 +86,13 @@ int cbm_writer_append_nodes(cbm_db_writer_t *w, const CBMDumpNode *nodes, int co
 // metadata, all indexes, and sqlite_master + header. The node/edge/vector arrays
 // supply the (light) columns the index builders sort on; node `properties` are
 // NOT read here (already written during append). Frees w and closes the file.
+// If provided, rename_source receives the temporary path with its address
+// suffix masked on rename failure, or an empty string on other outcomes.
 int cbm_writer_finalize(cbm_db_writer_t *w, const char *project, const char *root_path,
                         const char *indexed_at, CBMDumpNode *nodes, int node_count,
                         CBMDumpEdge *edges, int edge_count, CBMDumpVector *vectors,
-                        int vector_count, CBMDumpTokenVec *token_vecs, int token_vec_count);
+                        int vector_count, CBMDumpTokenVec *token_vecs, int token_vec_count,
+                        char *rename_source, size_t rename_source_size);
 
 // Byte offset of 1-based page `page_num` in the output file. 64-bit on every
 // platform, so databases larger than 2 GiB are addressed correctly on Windows.

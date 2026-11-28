@@ -2500,7 +2500,8 @@ static void log_dump_summary(int node_count, int edge_count) {
  * not originate at the publish boundary — an append that failed many calls
  * earlier — and the field is omitted rather than claim a reason this record
  * does not have. */
-static void log_dump_failed(int rc, int failure_errno, int node_count, int edge_count) {
+static void log_dump_failed(int rc, int failure_errno, int node_count, int edge_count,
+                            const char *temp_path, const char *final_path) {
     char b1[CBM_SZ_16];
     char b3[CBM_SZ_16];
     char b4[CBM_SZ_16];
@@ -2513,6 +2514,11 @@ static void log_dump_failed(int rc, int failure_errno, int node_count, int edge_
     }
     char b2[CBM_SZ_16];
     snprintf(b2, sizeof(b2), "%d", failure_errno);
+    if (temp_path && temp_path[0]) {
+        cbm_log_error("gbuf.dump_failed", "rc", b1, "errno", b2, "nodes", b3, "edges", b4,
+                      "temp_path", temp_path, "final_path", final_path);
+        return;
+    }
     cbm_log_error("gbuf.dump_failed", "rc", b1, "errno", b2, "nodes", b3, "edges", b4);
 }
 
@@ -2572,7 +2578,7 @@ int cbm_gbuf_dump_to_sqlite(cbm_gbuf_t *gb, const char *path) {
     int64_t max_temp_id = gb->next_id;
     int64_t *temp_to_final = cbm_calloc(CBM_MEM_CLASS_DUMP, (size_t)max_temp_id * sizeof(int64_t));
     if (!temp_to_final) {
-        log_dump_failed(CBM_NOT_FOUND, errno, 0, 0);
+        log_dump_failed(CBM_NOT_FOUND, errno, 0, 0, NULL, NULL);
         return CBM_NOT_FOUND;
     }
 
@@ -2603,7 +2609,7 @@ int cbm_gbuf_dump_to_sqlite(cbm_gbuf_t *gb, const char *path) {
      * uninitialized budget from ever triggering the free). */
     cbm_db_writer_t *w = cbm_writer_open(path);
     if (!w) {
-        log_dump_failed(CBM_NOT_FOUND, errno, node_idx, 0);
+        log_dump_failed(CBM_NOT_FOUND, errno, node_idx, 0, NULL, NULL);
         cbm_free(CBM_MEM_CLASS_DUMP, src_nodes);
         cbm_free(CBM_MEM_CLASS_DUMP, dump_nodes);
         cbm_free(CBM_MEM_CLASS_DUMP, temp_to_final);
@@ -2655,9 +2661,11 @@ int cbm_gbuf_dump_to_sqlite(cbm_gbuf_t *gb, const char *path) {
     /* Finalize: nodes-table interior + edges/vectors/metadata/indexes/sqlite_master.
      * Frees w and closes the file; handles a prior append error cleanly. */
     CBM_PROF_START(t_finalize);
+    char rename_source[CBM_SZ_4K];
     int frc = cbm_writer_finalize(w, gb->project, gb->root_path, indexed_at, dump_nodes, node_idx,
                                   dump_edges, edge_idx, gb->dump_vectors, gb->dump_vector_count,
-                                  gb->dump_token_vecs, gb->dump_token_vec_count);
+                                  gb->dump_token_vecs, gb->dump_token_vec_count, rename_source,
+                                  sizeof(rename_source));
     /* Read errno before anything else can touch it: the profiling macro
      * below is already one library call away from losing the reason. */
     int finalize_errno = errno;
@@ -2667,7 +2675,7 @@ int cbm_gbuf_dump_to_sqlite(cbm_gbuf_t *gb, const char *path) {
     }
 
     if (rc != 0) {
-        log_dump_failed(rc, finalize_errno, node_idx, edge_idx);
+        log_dump_failed(rc, finalize_errno, node_idx, edge_idx, rename_source, path);
     } else {
         log_dump_summary(node_idx, edge_idx);
     }

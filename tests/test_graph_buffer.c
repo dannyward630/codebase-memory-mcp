@@ -1465,6 +1465,11 @@ TEST(gbuf_dump_failure_logs_reason) {
     /* The reason survived the cleanup unlink. */
     ASSERT_NOT_NULL(strstr(logs, "errno="));
     ASSERT(strstr(logs, "errno=0 ") == NULL);
+    char expected_path[320];
+    snprintf(expected_path, sizeof(expected_path), "temp_path=%s.tmp.", dir);
+    ASSERT_NOT_NULL(strstr(logs, expected_path));
+    snprintf(expected_path, sizeof(expected_path), "final_path=%s", dir);
+    ASSERT_NOT_NULL(strstr(logs, expected_path));
     /* And the run is not also reported as a successful dump. */
     ASSERT(strstr(logs, "msg=gbuf.dump ") == NULL);
 

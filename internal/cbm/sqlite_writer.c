@@ -1782,6 +1782,8 @@ typedef struct {
     uint32_t next_page;
     char final_path[CBM_SZ_4K];
     char temp_path[CBM_SZ_4K];
+    char *rename_source;
+    size_t rename_source_size;
     const char *project;
     const char *root_path;
     const char *indexed_at;
@@ -1849,6 +1851,12 @@ static int publish_writer_output(write_db_ctx_t *w) {
          * caller can say what denied the publish (#1620). Preserve it across
          * the cleanup unlink. */
         int rename_errno = errno;
+        if (w->rename_source && w->rename_source_size) {
+            /* The last component of the generated suffix is a heap address. */
+            const char *suffix = strrchr(w->temp_path, '.');
+            snprintf(w->rename_source, w->rename_source_size, "%.*s.*",
+                     (int)(suffix - w->temp_path), w->temp_path);
+        }
         (void)cbm_unlink(w->temp_path);
         errno = rename_errno;
         return ERR_WRITE_FAILED;
@@ -2404,7 +2412,11 @@ int cbm_writer_append_nodes(cbm_db_writer_t *w, const CBMDumpNode *nodes, int co
 int cbm_writer_finalize(cbm_db_writer_t *w, const char *project, const char *root_path,
                         const char *indexed_at, CBMDumpNode *nodes, int node_count,
                         CBMDumpEdge *edges, int edge_count, CBMDumpVector *vectors,
-                        int vector_count, CBMDumpTokenVec *token_vecs, int token_vec_count) {
+                        int vector_count, CBMDumpTokenVec *token_vecs, int token_vec_count,
+                        char *rename_source, size_t rename_source_size) {
+    if (rename_source && rename_source_size) {
+        rename_source[0] = '\0';
+    }
     if (!w) {
         return CBM_NOT_FOUND;
     }
@@ -2429,6 +2441,8 @@ int cbm_writer_finalize(cbm_db_writer_t *w, const char *project, const char *roo
     w->wc.vector_count = vector_count;
     w->wc.token_vecs = token_vecs;
     w->wc.token_vec_count = token_vec_count;
+    w->wc.rename_source = rename_source;
+    w->wc.rename_source_size = rename_source_size;
 
     write_db_ctx_t wc = w->wc; /* value copy survives free(w) */
     free(w);
@@ -2455,5 +2469,6 @@ int cbm_write_db(const char *path, const char *project, const char *root_path,
     (void)cbm_writer_append_nodes(w, nodes,
                                   node_count); /* error recorded in w, handled by finalize */
     return cbm_writer_finalize(w, project, root_path, indexed_at, nodes, node_count, edges,
-                               edge_count, vectors, vector_count, token_vecs, token_vec_count);
+                               edge_count, vectors, vector_count, token_vecs, token_vec_count, NULL,
+                               0);
 }

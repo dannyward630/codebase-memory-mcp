@@ -818,9 +818,11 @@ TEST(sw_stream_open_does_not_truncate_destination) {
     ASSERT_EQ(n, sizeof(sentinel) - 1);
     ASSERT_EQ(memcmp(buf, sentinel, sizeof(sentinel) - 1), 0);
 
+    char rename_source[512] = "stale";
     int rc = cbm_writer_finalize(w, "test", "/tmp/test", "2026-07-07T00:00:00Z", NULL, 0, NULL, 0,
-                                 NULL, 0, NULL, 0);
+                                 NULL, 0, NULL, 0, rename_source, sizeof(rename_source));
     ASSERT_EQ(rc, 0);
+    ASSERT_EQ(rename_source[0], '\0');
 
     sqlite3 *db = NULL;
     rc = sqlite3_open(path, &db);
@@ -1048,12 +1050,18 @@ TEST(sw_publish_failure_reports_the_rename_not_the_cleanup) {
     ASSERT_EQ(cbm_unlink(temp), 0);
     ASSERT(cbm_mkdir_p(temp, 0700));
 
+    char rename_source[512];
     errno = 0;
     int rc = cbm_writer_finalize(w, "test", "/tmp/test", "2026-07-07T00:00:00Z", NULL, 0, NULL, 0,
-                                 NULL, 0, NULL, 0);
+                                 NULL, 0, NULL, 0, rename_source, sizeof(rename_source));
     int publish_errno = errno;
     ASSERT(rc != 0);
     ASSERT_EQ(publish_errno, ENOTDIR);
+    const char *address = strrchr(temp, '.');
+    ASSERT_NOT_NULL(address);
+    size_t prefix_len = (size_t)(address - temp);
+    ASSERT_EQ(strncmp(rename_source, temp, prefix_len), 0);
+    ASSERT_EQ(strcmp(rename_source + prefix_len, ".*"), 0);
     /* The destination is intact: a failed publish never replaces it. */
     ASSERT(fixture_file_equals(final_path, "destination"));
 
