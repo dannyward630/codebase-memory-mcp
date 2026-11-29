@@ -227,3 +227,35 @@ for state in muted stopped; do
     fi
 done
 echo 'PASS: shadow wrapper isolates its product state and requires confirmed shutdown for cleanup'
+
+# Coverage tooling inherits the publisher's runtime, even if it fails before
+# the publisher ever calls the product. The publisher owns that cleanup.
+cp "$ROOT/scripts/ci/test-impact-publish.sh" "$SHADOW/scripts/ci/"
+cat > "$SHADOW/scripts/test-impact/coverage-map.py" <<'PY'
+import os
+from pathlib import Path
+Path(os.environ["PUBLISH_PROBE_LOG"]).write_text(os.environ["CBM_RUNTIME_DIR"])
+raise SystemExit(2)
+PY
+rc=0
+PUBLISH_PROBE_LOG="$WORK/publish-runtime.txt" \
+    bash "$SHADOW/scripts/ci/test-impact-publish.sh" --binary "$WORK/shadow-probe" \
+    --runner "$WORK/shadow-probe" --mode full --out "$WORK/bundle" \
+    > "$WORK/publish.out" 2>&1 || rc=$?
+if [[ "$rc" != 2 || ! -s "$WORK/publish-runtime.txt" ]]; then
+    cat "$WORK/publish.out" >&2
+    echo "FAIL: publisher did not propagate the coverage fixture failure ($rc)" >&2
+    exit 1
+fi
+runtime=$(cat "$WORK/publish-runtime.txt")
+if command -v cygpath >/dev/null 2>&1; then
+    runtime=$(cygpath -u "$runtime")
+fi
+if [[ -d "$runtime" ]]; then
+    case "$runtime" in
+        /tmp/cbm-rt.??????) rmdir -- "$runtime" ;;
+    esac
+    echo "FAIL: publisher leaked its unused private runtime" >&2
+    exit 1
+fi
+echo 'PASS: publisher cleans up its unused runtime after coverage failure'

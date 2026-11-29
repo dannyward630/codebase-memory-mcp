@@ -34,11 +34,13 @@ done
 [ -n "$BINARY" ] && [ -n "$RUNNER" ] && [ -n "$OUT" ] || exit 2
 case "$MODE" in incremental | full) ;; *) exit 2 ;; esac
 
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-# A private daemon rendezvous: the socket path must fit sun_path.
-export CBM_RUNTIME_DIR="$(mktemp -d /tmp/cbm-rt.XXXXXX)"
-export CBM_CACHE_DIR="$WORK/cache"
+# Coverage suites and the product share run-private state. Clean it on every
+# exit, leaving it available if a daemon is still using it.
+# shellcheck source=../test-runtime.sh
+source "$ROOT/scripts/test-runtime.sh"
+cbm_test_runtime_init
+trap 'cbm_test_runtime_cleanup "$BINARY"' EXIT
+WORK="$CBM_TEST_RUNTIME_ROOT/work"
 mkdir -p "$WORK/engine" && chmod 700 "$WORK/engine"
 HEAD_SHA="$(git -C "$ROOT" rev-parse HEAD)"
 PREVIOUS=""
