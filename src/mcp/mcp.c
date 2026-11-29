@@ -11022,7 +11022,16 @@ static char *handle_trace_call_path(cbm_mcp_server_t *srv, const char *args) {
      * current store generation and the canonical params. Errors teach the
      * recovery action instead of silently restarting from page 1. */
     char generation[96];
-    (void)cbm_store_generation(store, generation, sizeof(generation));
+    if (cbm_store_generation(store, generation, sizeof(generation)) != CBM_STORE_OK) {
+        free(func_name);
+        free(project);
+        free(direction);
+        free(mode);
+        free(param_name);
+        return cbm_mcp_text_result(
+            "index_metadata_error: generation metadata is unreadable; reindex before tracing",
+            true);
+    }
     char *cursor_arg = cbm_mcp_get_string_arg(args, "cursor");
     trace_cursor_t cur = {0};
     bool have_cursor = false;

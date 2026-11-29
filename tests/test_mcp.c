@@ -9683,6 +9683,20 @@ TEST(tool_trace_pagination_exactly_once) {
     ASSERT_NOT_NULL(strstr(inner, "stale_cursor"));
     free(inner);
 
+    ASSERT_EQ(cbm_store_exec(st, "UPDATE store_meta SET v='not-a-number' "
+                                 "WHERE k='mutation_gen';"),
+              CBM_STORE_OK);
+    resp = cbm_mcp_handle_tool(srv, "trace_call_path",
+                               "{\"project\":\"pageproj\",\"function_name\":\"hub\","
+                               "\"direction\":\"outbound\",\"limit\":5}");
+    ASSERT_NOT_NULL(resp);
+    inner = extract_text_content(resp);
+    ASSERT_NOT_NULL(inner);
+    ASSERT_NOT_NULL(strstr(inner, "index_metadata_error"));
+    ASSERT_NOT_NULL(strstr(resp, "isError"));
+    free(inner);
+    free(resp);
+
     cbm_mcp_server_free(srv);
     PASS();
 }
