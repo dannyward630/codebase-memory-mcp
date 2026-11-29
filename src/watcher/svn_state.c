@@ -1067,8 +1067,15 @@ static int walk_directory(svn_walk_t *walk, svn_work_stack_t *stack, const char 
         return -1;
     }
     directory.fd = -1; /* owned by the listing now */
-    struct dirent *entry;
-    while (result == 0 && (entry = readdir(listing)) != NULL) {
+    while (result == 0) {
+        errno = 0;
+        struct dirent *entry = readdir(listing);
+        if (!entry) {
+            if (errno != 0) {
+                result = -1;
+            }
+            break;
+        }
         const char *name = entry->d_name;
         if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) {
             continue;
@@ -1086,7 +1093,9 @@ static int walk_directory(svn_walk_t *walk, svn_work_stack_t *stack, const char 
         svn_node_kind_t child_kind = open_below(dirfd(listing), name, &node);
         result = visit_node(walk, stack, child, child_kind, &node);
     }
-    (void)closedir(listing);
+    if (closedir(listing) != 0) {
+        result = -1;
+    }
 #else
     /* Enumerate the validated handle rather than opening the path again. */
     if (!walk->directory_batch) {
