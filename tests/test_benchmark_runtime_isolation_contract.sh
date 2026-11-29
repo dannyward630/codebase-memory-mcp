@@ -55,7 +55,14 @@ if [[ "${1-} ${2-}" == "daemon stop" && -n "${CBM_BENCH_PROBE_STOP_REFUSED-}" ]]
     echo "probe: daemon NOT stopped, a committed client still uses it"
     exit 1
 fi
-[[ "${1-} ${2-}" == "daemon status" ]] && exit 1
+if [[ "${1-} ${2-}" == "daemon status" ]]; then
+    if [[ -n "${CBM_BENCH_PROBE_STOP_UNCONFIRMED-}" ]]; then
+        echo "daemon: not responding (endpoint held by pid 123)"
+    else
+        echo "daemon: not running"
+    fi
+    exit 1
+fi
 exit 0
 EOF
 chmod +x "$ENV_PROBE"
@@ -149,7 +156,7 @@ grep -qF -- "${KEPT_CACHE}"$'\t'"${KEPT_RUNTIME}" "$KEEP_LOG" ||
 rm -rf -- "$KEPT_ROOT"
 
 # The handoff promises a stopped daemon, so a kept runtime is handed over only
-# once `daemon stop` succeeded. A refused stop fails the run, writes no handoff
+# after shutdown is confirmed. A refused stop fails the run, writes no handoff
 # and keeps the root: the daemon may still be using it, so removing it is not
 # the harness's call. The refusal itself has to reach the output.
 STOP_LOG="$WORKDIR/keep-stop-refused-environment.log"
@@ -178,6 +185,31 @@ esac
 (( stop_root_kept )) || fail "benchmark-index removed a runtime root whose daemon refused to stop"
 grep -q 'probe: daemon NOT stopped' "$WORKDIR/keep-stop-refused.out" ||
     fail "benchmark-index did not surface why its daemon refused to stop"
+
+# A successful stop command does not prove that shutdown finished.
+UNKNOWN_LOG="$WORKDIR/keep-stop-unconfirmed-environment.log"
+unknown_rc=0
+CBM_BENCH_ENV_PROBE="$UNKNOWN_LOG" \
+CBM_BENCH_PROBE_INDEX_OK=1 \
+CBM_BENCH_PROBE_STOP_UNCONFIRMED=1 \
+CBM_BENCH_KEEP_RUNTIME=1 \
+    "$ROOT/scripts/benchmark-index.sh" "$ENV_PROBE" keep-stop-unconfirmed "$REPO" "$WORKDIR/results" \
+    > "$WORKDIR/keep-stop-unconfirmed.out" 2>&1 || unknown_rc=$?
+[[ -s "$UNKNOWN_LOG" ]] || fail "benchmark-index did not execute the unconfirmed-stop probe"
+UNKNOWN_RUNTIME=$(normalize_path "$(tail -n 1 "$UNKNOWN_LOG" | cut -f2)")
+UNKNOWN_ROOT="${UNKNOWN_RUNTIME%/*}"
+unknown_root_kept=0
+[[ ! -d "$UNKNOWN_ROOT/runtime" ]] || unknown_root_kept=1
+case "${UNKNOWN_ROOT##*/}" in
+cbmrt.?* | cbmrt-?*) rm -rf -- "$UNKNOWN_ROOT" ;;
+*) fail "benchmark-index (unconfirmed stop) used an unexpected private root: $UNKNOWN_ROOT" ;;
+esac
+[[ "$unknown_rc" -ne 0 ]] || fail "benchmark-index exited 0 without confirming daemon shutdown"
+[[ ! -e "$WORKDIR/results/keep-stop-unconfirmed/runtime-root.txt" ]] ||
+    fail "benchmark-index handed over a runtime without confirming daemon shutdown"
+(( unknown_root_kept )) || fail "benchmark-index removed a runtime without confirming daemon shutdown"
+grep -q 'private daemon shutdown could not be confirmed' "$WORKDIR/keep-stop-unconfirmed.out" ||
+    fail "benchmark-index did not explain why it withheld the handoff"
 
 # Asked to keep the runtime and refused the index, the harness has nothing worth
 # keeping: the run fails, no root survives, and no handoff is written — nor left

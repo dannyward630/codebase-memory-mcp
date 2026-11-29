@@ -119,6 +119,19 @@ _cbm_test_runtime_daemon_status() {
     return 2
 }
 
+cbm_test_runtime_wait_daemon_stopped() {
+    local attempt daemon_status
+    for attempt in {1..50}; do
+        daemon_status=0
+        _cbm_test_runtime_daemon_status "$1" || daemon_status=$?
+        if (( daemon_status == 1 )); then
+            return 0
+        fi
+        sleep 0.1
+    done
+    return 1
+}
+
 # The supervisor resolves one resource policy per index and hands it to the
 # worker in argv; a worker that finds no complete policy refuses to start rather
 # than index unbounded. A shell test that spawns `cli --index-worker` itself
@@ -166,14 +179,9 @@ cbm_test_runtime_cleanup() {
         _cbm_test_runtime_daemon_status "$binary" || daemon_status=$?
         if (( daemon_status == 0 )); then
             _cbm_test_runtime_daemon "$binary" stop >/dev/null 2>&1 || true
-            for _attempt in {1..50}; do
-                daemon_status=0
-                _cbm_test_runtime_daemon_status "$binary" || daemon_status=$?
-                if (( daemon_status == 1 )); then
-                    break
-                fi
-                sleep 0.1
-            done
+            if cbm_test_runtime_wait_daemon_stopped "$binary"; then
+                daemon_status=1
+            fi
         fi
     fi
     if (( daemon_status != 1 )); then

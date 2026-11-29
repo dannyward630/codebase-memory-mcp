@@ -34,11 +34,9 @@ cbm_test_runtime_init
 # regardless: there is no index worth keeping, and nothing must leak. Never on
 # by default, or an unattended run accumulates one root per language.
 #
-# The handoff promises a stopped daemon, so it is written only once
-# `daemon stop` succeeded. A refused stop (a client still committed to the
-# daemon, or no answer) fails the run with the product's explanation, writes
-# no handoff, and keeps the root without cleaning it up: the daemon may still
-# be using it, and the operator decides what happens to it.
+# Publish the handoff only after daemon status confirms shutdown. If stop
+# is refused or shutdown cannot be confirmed, fail the run and retain the
+# private root because its daemon may still be using it.
 bench_finish() {
   local rc=$? stop_out=""
   [ -z "${BENCH_TMP:-}" ] || rm -rf -- "$BENCH_TMP" || true
@@ -46,6 +44,10 @@ bench_finish() {
     if ! stop_out=$("$BINARY" daemon stop 2>&1); then
       echo "  $LANG: private daemon did not stop; runtime kept at $CBM_TEST_RUNTIME_ROOT, no handoff written" >&2
       [ -z "$stop_out" ] || printf '%s\n' "$stop_out" >&2
+      exit 1
+    fi
+    if ! cbm_test_runtime_wait_daemon_stopped "$BINARY"; then
+      echo "  $LANG: private daemon shutdown could not be confirmed; runtime kept at $CBM_TEST_RUNTIME_ROOT, no handoff written" >&2
       exit 1
     fi
     printf 'CBM_BENCH_RUNTIME_ROOT=%q\nCBM_RUNTIME_DIR=%q\nCBM_CACHE_DIR=%q\n' \
