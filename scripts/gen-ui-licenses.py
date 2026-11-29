@@ -16,8 +16,9 @@ with-ui packaging path). Output is deterministic (sorted by name@version).
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
+
+from ui_browser_licenses import npm_production_tree
 
 
 def collect(ui_dir, dep_tree, out, excluded):
@@ -104,13 +105,10 @@ def bundled_editor_notices(ui_dir):
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     ui_dir = sys.argv[1]
-    # shell=True so the npm shim resolves on every platform (npm.cmd on
-    # Windows is not found by bare-name exec). Constant command, no injection.
-    ls = subprocess.run(
-        "npm ls --omit=dev --all --json",
-        shell=True, cwd=ui_dir, capture_output=True, text=True, check=False,
-    )
-    tree = json.loads(ls.stdout or "{}")
+    try:
+        tree = npm_production_tree(ui_dir)
+    except (OSError, ValueError) as error:
+        sys.exit(f"Cannot inventory Graph UI dependencies: {error}")
     pkgs = set()
     excluded = set()
     collect(ui_dir, tree.get("dependencies"), pkgs, excluded)

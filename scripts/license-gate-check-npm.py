@@ -15,9 +15,8 @@ not allowed. The current app + worker build evidence must also verify.
 import json
 import os
 import re
-import subprocess
 import sys
-from ui_browser_licenses import validate_browser_build
+from ui_browser_licenses import npm_production_tree, validate_browser_build
 
 FILE_HEADER_MAP = {
     "mit license": "MIT",
@@ -72,11 +71,10 @@ def main():
     ignored_pkgs = set(policy.get("ignored_npm_packages", []))
     skip_tokens = {"and", "or", "with", ""}
 
-    # shell=True so the npm shim resolves on every platform (npm.cmd on
-    # Windows is not found by bare-name exec). Constant command, no injection.
-    ls = subprocess.run("npm ls --omit=dev --all --json",
-                        shell=True, cwd=ui_dir, capture_output=True, text=True, check=False)
-    tree = json.loads(ls.stdout or "{}")
+    try:
+        tree = npm_production_tree(ui_dir)
+    except (OSError, ValueError) as error:
+        sys.exit(f"Cannot inventory Graph UI dependencies: {error}")
     pkgs = {}
     collect(ui_dir, tree.get("dependencies"), pkgs)
     if not pkgs:
