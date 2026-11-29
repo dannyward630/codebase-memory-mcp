@@ -33,6 +33,20 @@ Explicit install, package-manager, and `codebase-memory-mcp update` flows are
 separate user-initiated network operations that download release assets and
 checksums from GitHub.
 
+## Deployment Model
+
+Each instance is designed for one trusted local operating-system account. The
+daemon coordinates through a private per-account endpoint and stores project
+indexes in that account's cache. The graph UI binds to `127.0.0.1` and assumes
+its callers are trusted. Keep the UI on the local machine and avoid exposing
+it through a reverse proxy or forwarded port.
+
+`CBM_ALLOWED_ROOT` controls which paths clients can submit for indexing. Client
+identity, permissions by role, and isolation between tenants require separate
+controls. For users who do not share a trust boundary, run separate instances
+under isolated OS identities with separate repository access, caches, and
+endpoints.
+
 ## Help Us Stay Secure
 
 **We actively invite security researchers to try to break this project.**
