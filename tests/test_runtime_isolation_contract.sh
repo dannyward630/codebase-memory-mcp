@@ -51,6 +51,49 @@ for slot in 1 2; do
 done
 wait
 [[ "$(<"$WORKDIR/root-1")" != "$(<"$WORKDIR/root-2")" ]] || fail "parallel roots collided"
+
+STATUS_FIXTURE="$WORKDIR/status-fixture"
+cat > "$STATUS_FIXTURE" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+    "daemon status")
+        case "$CBM_TEST_FIXTURE_STATE" in
+            absent) printf 'daemon: not running\r\n'; exit 1 ;;
+            checked)
+                if [[ ! -f "$CBM_TEST_FIXTURE_STOPPED" ]]; then
+                    printf 'daemon: active (permanent)\n'
+                    exit 0
+                fi
+                ;;
+        esac
+        printf 'daemon: not responding (endpoint held by pid 1234)\n'
+        exit 1
+        ;;
+    "daemon stop") touch "$CBM_TEST_FIXTURE_STOPPED" ;;
+    *) exit 2 ;;
+esac
+EOF
+chmod +x "$STATUS_FIXTURE"
+for state in muted checked; do
+    (
+        source "$ROOT/scripts/test-runtime.sh"
+        cbm_test_runtime_init
+        private_root="$CBM_TEST_RUNTIME_ROOT"
+        trap 'CBM_TEST_FIXTURE_STATE=absent cbm_test_runtime_cleanup "$STATUS_FIXTURE"' EXIT
+        touch "$CBM_TEST_RUNTIME_DIR_HOST/rendezvous"
+        export CBM_TEST_FIXTURE_STATE="$state" CBM_TEST_FIXTURE_STOPPED="$WORKDIR/stopped-$state"
+        sleep() { :; }
+        cbm_test_runtime_cleanup "$STATUS_FIXTURE"
+        [[ -f "$private_root/runtime/rendezvous" ]] ||
+            fail "cleanup removed its private runtime without confirming stop ($state)"
+        if [[ "$state" == checked ]]; then
+            [[ -f "$CBM_TEST_FIXTURE_STOPPED" ]] || fail "cleanup never requested daemon stop"
+        fi
+        CBM_TEST_FIXTURE_STATE=absent cbm_test_runtime_cleanup "$STATUS_FIXTURE"
+        [[ ! -e "$private_root" ]] || fail "cleanup left its confirmed stopped runtime"
+    )
+done
+
 FAIL_FIXTURE="$WORKDIR/failure-fixture"
 cat > "$FAIL_FIXTURE" <<'EOF'
 #!/usr/bin/env bash
