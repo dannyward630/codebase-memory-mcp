@@ -46,11 +46,51 @@ CALLER_RUNTIME="$WORKDIR/caller-runtime"
 ENV_LOG="$WORKDIR/environment.log"
 mkdir -p "$CALLER_CACHE" "$CALLER_RUNTIME"
 
+SANDBOX="$WORKDIR/cbm-smoke-server-fixture"
+mkdir -p "$SANDBOX"/{home,xdg-config,appdata,localappdata,temp}
+PROFILE="$SANDBOX"
+SMOKE_SCRATCH="$SANDBOX/temp"
+if command -v cygpath >/dev/null 2>&1; then
+    PROFILE=$(cygpath -m "$SANDBOX")
+    SMOKE_SCRATCH="$SANDBOX"
+fi
+SMOKE_ENV=(
+    "HOME=$PROFILE/home"
+    "USERPROFILE=$PROFILE/home"
+    "XDG_CONFIG_HOME=$PROFILE/xdg-config"
+    "APPDATA=$PROFILE/appdata"
+    "LOCALAPPDATA=$PROFILE/localappdata"
+    "TMPDIR=$SANDBOX/temp"
+    "TMP=$PROFILE/temp"
+    "TEMP=$PROFILE/temp"
+    "SMOKE_TEMP_ROOT=$SMOKE_SCRATCH"
+)
+
+check_profile_refused() {
+    local label="$1" status=0
+    shift
+    : > "$ENV_LOG"
+    env -u SMOKE_PROFILE_ROOT "${SMOKE_ENV[@]}" "CBM_SMOKE_ENV_PROBE=$ENV_LOG" "$@" \
+        "$ROOT/scripts/smoke-test.sh" "$ENV_PROBE" --agent-config-only \
+        > "$WORKDIR/refused.out" 2>&1 || status=$?
+    [[ ! -s "$ENV_LOG" ]] || fail "$label launched the product"
+    [[ "$status" == 2 ]] || fail "$label returned $status instead of rejecting the setup"
+    grep -qF 'disposable smoke profile' "$WORKDIR/refused.out" ||
+        fail "$label did not explain why the profile was refused"
+}
+check_profile_refused "missing wrapper profile"
+check_profile_refused "external agent profile" "SMOKE_PROFILE_ROOT=$SANDBOX" "APPDATA=$WORKDIR"
+check_profile_refused "external smoke scratch" "SMOKE_PROFILE_ROOT=$SANDBOX" "SMOKE_TEMP_ROOT=$WORKDIR"
+if ! command -v cygpath >/dev/null 2>&1; then
+    ln -s "$WORKDIR" "$SANDBOX/linked-profile"
+    check_profile_refused "linked agent profile outside the wrapper root" \
+        "SMOKE_PROFILE_ROOT=$SANDBOX" "APPDATA=$SANDBOX/linked-profile"
+fi
+
 # The fixture answers nothing beyond --version, so the smoke fails early; only
 # the environment it handed to the product is under test here.
-CBM_CACHE_DIR="$CALLER_CACHE" \
-CBM_RUNTIME_DIR="$CALLER_RUNTIME" \
-CBM_SMOKE_ENV_PROBE="$ENV_LOG" \
+env "${SMOKE_ENV[@]}" "SMOKE_PROFILE_ROOT=$SANDBOX" "CBM_CACHE_DIR=$CALLER_CACHE" \
+    "CBM_RUNTIME_DIR=$CALLER_RUNTIME" "CBM_SMOKE_ENV_PROBE=$ENV_LOG" \
     "$ROOT/scripts/smoke-test.sh" "$ENV_PROBE" > "$WORKDIR/smoke.out" 2>&1 || true
 
 [[ -s "$ENV_LOG" ]] || fail "smoke-test did not execute the environment-probe fixture"

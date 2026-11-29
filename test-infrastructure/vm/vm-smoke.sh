@@ -235,6 +235,7 @@ env \
     SHELL="/usr/bin/bash" \
     CBM_CACHE_DIR="$(cygpath -m "$SMOKE_DIR/cache")" \
     CBM_TEST_WINDOWS_USER_PATH_RUN_ID="$PATH_RUN_ID" \
+    SMOKE_PROFILE_ROOT="$SMOKE_DIR" \
     SMOKE_TEMP_ROOT="$SMOKE_DIR" \
     SMOKE_DOWNLOAD_URL="http://127.0.0.1:$PORT" \
     SMOKE_UPDATE_FIXTURE_DIR="$FIXTURE_DIR" \

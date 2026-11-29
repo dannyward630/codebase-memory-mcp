@@ -200,6 +200,7 @@ require(
 )
 require(
     'CBM_CACHE_DIR="$WORK_DIR/cache"' in smoke_local
+    and 'SMOKE_PROFILE_ROOT="$WORK_DIR"' in smoke_local
     and 'SMOKE_TEMP_ROOT="$SMOKE_TEMP_DIR"' in smoke_local,
     "smoke-local.sh must isolate daemon/cache and temporary state from live user sessions",
 )
@@ -237,6 +238,7 @@ require(
 )
 require(
     "PROFILE_ROOT=" in vm_smoke
+    and 'SMOKE_PROFILE_ROOT="$SMOKE_DIR"' in vm_smoke
     and 'SMOKE_TEMP_ROOT="$SMOKE_DIR"' in vm_smoke
     and 'CBM_CACHE_DIR="$(cygpath -m "$SMOKE_DIR/cache")"' in vm_smoke,
     "vm-smoke.sh must isolate smoke temp/cache below the protected user profile",

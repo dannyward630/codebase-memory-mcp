@@ -19,18 +19,17 @@ Usage: scripts/smoke-test.sh <binary-path> [--agent-config-only]
 INTERNAL harness — do not call directly in a venue. The canonical entries are
 scripts/smoke-local.sh (unix) and test-infrastructure/vm/vm-smoke.sh (Windows):
 they stage the release fixture, start the fixture server, and sandbox
-HOME/TEMP/agent-config destinations. Called bare, the download/checksum/
-install-script phases (12-13) SKIP for lack of a fixture server, and the run
-mutates the REAL profile — the venue-parity contract forbids that in any venue.
-The daemon runtime and cache are private to the run either way: every product
-process is started under a CBM_RUNTIME_DIR/CBM_CACHE_DIR this harness owns.
+HOME/TEMP/agent-config destinations. This harness requires a disposable
+profile before it starts any product process. Its daemon runtime and cache
+are also private to the run.
 
 Arguments:
   <binary-path>         product binary to smoke
   --agent-config-only   only version + agent-config install/uninstall phases
 
-Environment (set by the wrappers): SMOKE_DOWNLOAD_URL, SMOKE_UPDATE_FIXTURE_DIR,
-SMOKE_TEMP_ROOT, SMOKE_ARCH, SMOKE_REQUIRE_UI (ui variant: Phase 15 skip => FAIL).
+Environment (set by the wrappers): SMOKE_PROFILE_ROOT, SMOKE_DOWNLOAD_URL,
+SMOKE_UPDATE_FIXTURE_DIR, SMOKE_TEMP_ROOT, SMOKE_ARCH, SMOKE_REQUIRE_UI
+(ui variant: Phase 15 skip => FAIL).
 HELPEOF
   exit 0
   ;;
@@ -42,6 +41,37 @@ if [ -n "$SMOKE_MODE" ] && [ "$SMOKE_MODE" != "--agent-config-only" ]; then
   exit 2
 fi
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
+
+# Install and uninstall phases mutate profile files. Validate the wrapper's
+# existing directories by physical path before running even the first probe.
+smoke_physical_dir() (
+  local path="$1"
+  [[ -n "$path" ]] || return 1
+  if command -v cygpath >/dev/null 2>&1; then
+    path=$(cygpath -u "$path") || return 1
+  fi
+  CDPATH= cd -P -- "$path" && pwd -P
+)
+
+smoke_profile_error() {
+  printf 'smoke-test: disposable smoke profile required (%s). Use scripts/smoke-local.sh or test-infrastructure/vm/vm-smoke.sh.\n' "$1" >&2
+  exit 2
+}
+
+if ! smoke_profile_root=$(smoke_physical_dir "${SMOKE_PROFILE_ROOT:-}" 2>/dev/null) ||
+   [[ "$smoke_profile_root" == / ]]; then
+  smoke_profile_error SMOKE_PROFILE_ROOT
+fi
+for profile_var in HOME USERPROFILE XDG_CONFIG_HOME APPDATA LOCALAPPDATA TMPDIR TEMP TMP; do
+  if ! profile_dir=$(smoke_physical_dir "${!profile_var:-}" 2>/dev/null) ||
+     [[ "$profile_dir" != "$smoke_profile_root/"* ]]; then
+    smoke_profile_error "$profile_var"
+  fi
+done
+if ! profile_dir=$(smoke_physical_dir "${SMOKE_TEMP_ROOT:-}" 2>/dev/null) ||
+   [[ "$profile_dir" != "$smoke_profile_root" && "$profile_dir" != "$smoke_profile_root/"* ]]; then
+  smoke_profile_error SMOKE_TEMP_ROOT
+fi
 
 # Every product process below — the phases, the install/update E2E and the
 # daemon retirements — must reach a daemon rendezvous this run owns. Only

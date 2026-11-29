@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Full local smoke, including the release download/install/update phases that
-# plain `scripts/smoke-test.sh <binary>` skips without an artifact fixture.
+# Full local smoke, including the release download/install/update phases.
 #
 # Usage: scripts/smoke-local.sh <binary> [ui]
 #   <binary>  product binary to smoke (e.g. build/c/codebase-memory-mcp)
@@ -214,6 +213,7 @@ env \
     TMP="$SMOKE_TEMP_DIR" \
     SHELL="/bin/sh" \
     CBM_CACHE_DIR="$WORK_DIR/cache" \
+    SMOKE_PROFILE_ROOT="$WORK_DIR" \
     SMOKE_TEMP_ROOT="$SMOKE_TEMP_DIR" \
     SMOKE_DOWNLOAD_URL="http://127.0.0.1:$PORT" \
     SMOKE_UPDATE_FIXTURE_DIR="$FIXTURE_DIR" \
