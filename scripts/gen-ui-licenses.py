@@ -18,7 +18,7 @@ import os
 from pathlib import Path
 import sys
 
-from ui_browser_licenses import npm_production_tree
+from ui_browser_licenses import installed_npm_package, npm_production_tree
 
 
 def collect(ui_dir, dep_tree, out, excluded):
@@ -26,12 +26,7 @@ def collect(ui_dir, dep_tree, out, excluded):
         version = info.get("version")
         if not version:
             continue  # unmet optional peer — not installed, nothing shipped
-        pkg_dir = os.path.join(ui_dir, "node_modules", *name.split("/"))
-        try:
-            with open(os.path.join(pkg_dir, "package.json"), encoding="utf-8") as fh:
-                meta = json.load(fh)
-        except (OSError, ValueError):
-            continue  # not physically installed — nothing shipped
+        pkg_dir, meta = installed_npm_package(ui_dir, name, info)
         # Platform-restricted packages (os/cpu fields) are native build
         # tooling (esbuild/rollup/lightningcss/oxide binaries). They cannot
         # be part of a browser bundle — exclude them and do not recurse into
@@ -39,7 +34,7 @@ def collect(ui_dir, dep_tree, out, excluded):
         if meta.get("os") or meta.get("cpu"):
             excluded.add((name, version))
             continue
-        out.add((name, version))
+        out[(name, version)] = pkg_dir
         collect(ui_dir, info.get("dependencies"), out, excluded)
 
 
@@ -109,9 +104,12 @@ def main():
         tree = npm_production_tree(ui_dir)
     except (OSError, ValueError) as error:
         sys.exit(f"Cannot inventory Graph UI dependencies: {error}")
-    pkgs = set()
+    pkgs = {}
     excluded = set()
-    collect(ui_dir, tree.get("dependencies"), pkgs, excluded)
+    try:
+        collect(ui_dir, tree.get("dependencies"), pkgs, excluded)
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        sys.exit(f"Cannot read Graph UI package metadata: {error}")
 
     try:
         editor_notices = bundled_editor_notices(ui_dir)
@@ -125,14 +123,13 @@ def main():
     print()
 
     for name, version, license_id, texts in editor_notices:
-        pkgs.discard((name, version))
+        pkgs.pop((name, version), None)
         print(f"### {name}@{version} — {license_id}")
         print()
         print("\n\n".join(texts))
         print()
 
-    for name, version in sorted(pkgs):
-        pkg_dir = os.path.join(ui_dir, "node_modules", *name.split("/"))
+    for (name, version), pkg_dir in sorted(pkgs.items()):
         lic = declared_license(pkg_dir)
         text = license_text(pkg_dir)
         print(f"### {name}@{version} — {lic}")

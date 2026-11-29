@@ -25,7 +25,7 @@ SHARP_INPUT = re.compile(r"(^|[/\\])(sharp|@img[/\\]sharp[^/\\?]*)([/\\?]|$)")
 def npm_production_tree(ui_dir):
     # A constant shell command resolves npm.cmd on Windows.
     result = subprocess.run(
-        "npm ls --omit=dev --all --json",
+        "npm ls --omit=dev --all --json --long",
         shell=True, cwd=ui_dir, capture_output=True, encoding="utf-8", errors="replace",
     )
     if result.returncode:
@@ -42,6 +42,20 @@ def npm_production_tree(ui_dir):
     if "dependencies" in tree and not isinstance(tree["dependencies"], dict):
         raise ValueError("npm ls returned an invalid dependencies field")
     return tree
+
+
+def installed_npm_package(ui_dir, name, info):
+    reported = info.get("path")
+    if not isinstance(reported, str) or not Path(reported).is_absolute():
+        raise ValueError(f"npm did not report an installed path for {name}@{info['version']}")
+    root = Path(ui_dir).resolve()
+    directory = Path(reported).resolve()
+    if directory == root or not directory.is_relative_to(root):
+        raise ValueError(f"npm package path is outside the Graph UI directory: {name}")
+    meta = json.loads((directory / "package.json").read_text(encoding="utf-8"))
+    if meta.get("version") != info["version"]:
+        raise ValueError(f"Installed version does not match npm inventory for {name}@{info['version']}")
+    return directory, meta
 
 
 def sha256(path):
