@@ -34,7 +34,7 @@ cat > "$ENV_PROBE" <<'EOF'
 printf '%s\t%s\n' "${CBM_CACHE_DIR-}" "${CBM_RUNTIME_DIR-}" >> "$CBM_SMOKE_ENV_PROBE"
 case "${1-}" in
     --version) echo "v0.0.0-probe"; exit 0 ;;
-    daemon) [[ "${2-}" == status ]] && exit 1; exit 0 ;;
+    daemon) [[ "${2-}" != status ]] && exit 0; echo "daemon: not running"; exit 1 ;;
 esac
 echo '{}'
 exit 0
@@ -99,5 +99,51 @@ if [[ -z "$init_line" || -z "$early_trap_line" || -z "$fixture_line" ]] ||
     ((early_trap_line < init_line || early_trap_line > fixture_line)); then
     fail "smoke-test must arm the runtime cleanup trap between cbm_test_runtime_init and its first fixture"
 fi
+
+# Exercise the retirement step with a stand-in for the product. The smoke
+# harness exits early with the environment probe above, before reaching it.
+retire_probe="$WORKDIR/retire-probe"
+cat > "$retire_probe" <<'EOF'
+#!/usr/bin/env bash
+case "$2" in
+    status)
+        if [[ "$PROBE_INITIAL_STATUS" == stopped ]]; then
+            echo 'daemon: not running'
+            exit 1
+        fi
+        if [[ -e "$PROBE_STOP_REQUESTED" || "$PROBE_INITIAL_STATUS" == muted ]]; then
+            echo 'daemon: not responding (endpoint held by pid 123)'
+            exit 1
+        fi
+        echo 'daemon: running'
+        ;;
+    stop) touch "$PROBE_STOP_REQUESTED" ;;
+    *) exit 2 ;;
+esac
+EOF
+chmod +x "$retire_probe"
+
+for initial_status in stopped active muted; do
+    retire_rc=0
+    BINARY="$retire_probe" smoke="$smoke" ROOT="$ROOT" PROBE_INITIAL_STATUS="$initial_status" \
+        PROBE_STOP_REQUESTED="$WORKDIR/$initial_status-stop-requested" \
+        bash -c '
+            set -euo pipefail
+            source "$ROOT/scripts/test-runtime.sh"
+            sleep() { :; }
+            source <(sed -n "/^retire_account_daemon() {$/,/^}$/p" "$smoke")
+            retire_account_daemon probe
+        ' > "$WORKDIR/retire-$initial_status.out" 2>&1 || retire_rc=$?
+    if [[ "$initial_status" == stopped ]]; then
+        [[ "$retire_rc" -eq 0 ]] || fail "smoke rejected a confirmed stopped daemon"
+        continue
+    fi
+    [[ "$retire_rc" -ne 0 ]] || fail "smoke accepted unconfirmed retirement from $initial_status"
+    grep -q 'account daemon shutdown could not be confirmed' "$WORKDIR/retire-$initial_status.out" ||
+        fail "smoke did not explain the unconfirmed shutdown from $initial_status"
+done
+[[ -e "$WORKDIR/active-stop-requested" ]] || fail "smoke did not stop its active daemon"
+[[ ! -e "$WORKDIR/stopped-stop-requested" ]] || fail "smoke attempted to stop a stopped daemon"
+[[ ! -e "$WORKDIR/muted-stop-requested" ]] || fail "smoke attempted to stop an unverifiable daemon"
 
 echo "PASS: smoke harness isolates its daemon runtime and cache from the caller"

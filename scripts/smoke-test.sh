@@ -134,18 +134,16 @@ mark_claude_code_installed() {
 # retire it deterministically first. A daemon that will not retire is a
 # failure in its own right, never a tolerated race.
 retire_account_daemon() {
-  local label="$1"
-  if ! "$BINARY" daemon status >/dev/null 2>&1; then
+  local label="$1" daemon_status=0
+  cbm_test_runtime_daemon_status "$BINARY" || daemon_status=$?
+  if (( daemon_status == 1 )); then
     return 0
   fi
-  "$BINARY" daemon stop >/dev/null 2>&1 || true
-  local gone=0
-  for _ in $(seq 1 100); do            # bounded ~20s (100 x 0.2s)
-    if ! "$BINARY" daemon status >/dev/null 2>&1; then gone=1; break; fi
-    sleep 0.2
-  done
-  if [ "$gone" -ne 1 ]; then
-    echo "FAIL $label: account daemon still active after daemon stop"
+  if (( daemon_status == 0 )); then
+    cbm_test_runtime_daemon "$BINARY" stop >/dev/null 2>&1 || true
+  fi
+  if ! cbm_test_runtime_wait_daemon_stopped "$BINARY" 100 0.2; then
+    echo "FAIL $label: account daemon shutdown could not be confirmed" >&2
     exit 1
   fi
   if [[ "$BINARY" == *.exe ]]; then

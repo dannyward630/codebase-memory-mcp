@@ -100,16 +100,16 @@ cbm_test_runtime_init() {
     export CBM_RUNTIME_DIR="$product_runtime" CBM_CACHE_DIR="$product_cache"
 }
 
-_cbm_test_runtime_daemon() {
+cbm_test_runtime_daemon() {
     CBM_RUNTIME_DIR="$_CBM_TEST_RUNTIME_PRODUCT_RUNTIME" \
         CBM_CACHE_DIR="$_CBM_TEST_RUNTIME_PRODUCT_CACHE" "$1" daemon "$2"
 }
 
 # `daemon status` returns 1 both when no daemon is running and when it cannot
 # reach one. Cleanup needs positive confirmation before deleting its runtime.
-_cbm_test_runtime_daemon_status() {
+cbm_test_runtime_daemon_status() {
     local output rc=0
-    output="$(_cbm_test_runtime_daemon "$1" status 2>&1)" || rc=$?
+    output="$(cbm_test_runtime_daemon "$1" status 2>&1)" || rc=$?
     if (( rc == 0 )); then
         return 0
     fi
@@ -120,14 +120,15 @@ _cbm_test_runtime_daemon_status() {
 }
 
 cbm_test_runtime_wait_daemon_stopped() {
+    local binary="$1" attempts="${2:-50}" interval="${3:-0.1}"
     local attempt daemon_status
-    for attempt in {1..50}; do
+    for (( attempt = 0; attempt < attempts; attempt++ )); do
         daemon_status=0
-        _cbm_test_runtime_daemon_status "$1" || daemon_status=$?
+        cbm_test_runtime_daemon_status "$binary" || daemon_status=$?
         if (( daemon_status == 1 )); then
             return 0
         fi
-        sleep 0.1
+        sleep "$interval"
     done
     return 1
 }
@@ -176,9 +177,9 @@ cbm_test_runtime_cleanup() {
             return 0
         }
         daemon_status=0
-        _cbm_test_runtime_daemon_status "$binary" || daemon_status=$?
+        cbm_test_runtime_daemon_status "$binary" || daemon_status=$?
         if (( daemon_status == 0 )); then
-            _cbm_test_runtime_daemon "$binary" stop >/dev/null 2>&1 || true
+            cbm_test_runtime_daemon "$binary" stop >/dev/null 2>&1 || true
             if cbm_test_runtime_wait_daemon_stopped "$binary"; then
                 daemon_status=1
             fi
