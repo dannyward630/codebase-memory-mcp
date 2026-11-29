@@ -229,23 +229,29 @@ void cbm_runtime_settings_wait_for_writers(sqlite3 *db) {
         sqlite3_busy_handler(db, settings_busy_wait, NULL);
 }
 
-static bool canonical_cache_path(const char *cache, char out[SETTINGS_PATH_CAP], bool create) {
+static const char *canonical_cache_error(const char *cache, char out[SETTINGS_PATH_CAP],
+                                         bool create) {
     if (!cache || !cache[0])
-        return false;
+        return "settings cache directory is missing";
     bool ready = cbm_canonical_path(cache, out, SETTINGS_PATH_CAP);
     if (!ready && create && cbm_mkdir_p(cache, 0700))
         ready = cbm_canonical_path(cache, out, SETTINGS_PATH_CAP);
-    if (!ready || !cbm_is_dir(out))
-        return false;
+    if (!ready)
+        return "could not resolve the settings cache directory";
+    if (!cbm_is_dir(out))
+        return "settings cache path is not a directory";
     cbm_normalize_path_sep(out);
-    return cbm_daemon_ipc_private_directory_secure(out);
+    if (cbm_daemon_ipc_private_directory_secure(out))
+        return NULL;
+    const char *detail = cbm_daemon_ipc_validation_detail();
+    return detail && *detail ? detail : "settings cache failed private-directory validation";
 }
 
 static sqlite3 *settings_open(const char *cache) {
     if (!cache || !cache[0] || strlen(cache) + 12 >= SETTINGS_PATH_CAP)
         return NULL;
     char canonical[SETTINGS_PATH_CAP];
-    if (!canonical_cache_path(cache, canonical, true))
+    if (canonical_cache_error(cache, canonical, true))
         return NULL;
     cbm_config_t *base = cbm_config_open(canonical);
     if (!base)
@@ -527,15 +533,17 @@ static sqlite3 *settings_read_snapshot(const char *path) {
     return db;
 }
 
-bool cbm_runtime_settings_init(const char *cache) {
+const char *cbm_runtime_settings_init_error(const char *cache) {
     char canonical[SETTINGS_PATH_CAP];
-    if (!canonical_cache_path(cache, canonical, true))
-        return false;
+    const char *error = canonical_cache_error(cache, canonical, true);
+    if (error)
+        return error;
     if (initialized)
-        return strcmp(canonical, initial_cache) == 0;
+        return strcmp(canonical, initial_cache) == 0 ? NULL
+                                                     : "settings already use a different cache";
     char path[SETTINGS_PATH_CAP];
     if (snprintf(path, sizeof(path), "%s/_config.db", canonical) >= (int)sizeof(path))
-        return false;
+        return "settings database path is too long";
     sqlite3 *db = NULL;
     if (cbm_file_exists(path)) {
         /* The snapshot read happens before individual optional tables are
@@ -543,7 +551,7 @@ bool cbm_runtime_settings_init(const char *cache) {
          * this init. */
         db = settings_read_snapshot(path);
         if (!db)
-            return false;
+            return "could not read the settings database snapshot";
     }
     for (size_t i = 0; i < SETTINGS_COUNT; i++) {
         bool saved = false;
@@ -561,11 +569,15 @@ bool cbm_runtime_settings_init(const char *cache) {
     if (db)
         sqlite3_close(db);
     if (!ok)
-        return false;
+        return "could not finish reading the settings database snapshot";
     (void)snprintf(initial_cache, sizeof(initial_cache), "%s", canonical);
     cbm_set_environment_resolver(resolve_environment);
     initialized = true;
-    return true;
+    return NULL;
+}
+
+bool cbm_runtime_settings_init(const char *cache) {
+    return cbm_runtime_settings_init_error(cache) == NULL;
 }
 
 static void json_string(yyjson_mut_doc *doc, yyjson_mut_val *object, const char *key,
@@ -834,7 +846,7 @@ void cbm_runtime_settings_load_ui(bool *enabled, int *port) {
     if (!cache)
         return;
     char canonical[SETTINGS_PATH_CAP];
-    if (!canonical_cache_path(cache, canonical, false))
+    if (canonical_cache_error(cache, canonical, false))
         return;
     char path[SETTINGS_PATH_CAP];
     if (snprintf(path, sizeof(path), "%s/_config.db", canonical) >= (int)sizeof(path))

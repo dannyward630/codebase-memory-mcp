@@ -228,6 +228,15 @@ These environment variables affect runtime behavior:
 | `CBM_RUNTIME_DIR` | `%LOCALAPPDATA%` (Windows), `/private/tmp` (macOS), `/tmp` (other) | Parent directory for the daemon/CLI rendezvous directory, which CBM creates inside it as `cbm-daemon-<uid>` (`cbm-daemon-<key>` on Windows). Set it when the default ancestry cannot pass the private-directory check — see below. `CBM_CACHE_DIR` does **not** move the rendezvous. |
 | `CBM_WORKERS` | auto-detected | Override the indexing worker count. |
 
+### Settings cache startup errors
+
+Startup validates the settings cache before opening the daemon rendezvous.
+For a "could not load saved runtime settings" error, use the accompanying
+detail to check the cache directory and its ancestry or the `_config.db`
+snapshot. `CBM_CACHE_DIR` selects the settings cache. `CBM_RUNTIME_DIR`
+selects the rendezvous parent.
+
+
 ### Relocating the daemon rendezvous directory
 
 Before it is used, the rendezvous directory and every ancestor of it are checked:

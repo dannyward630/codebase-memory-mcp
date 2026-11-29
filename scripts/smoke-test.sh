@@ -648,8 +648,20 @@ if CBM_CACHE_DIR="$CFG_HOME" "$BINARY" config get totally_bogus_key >/dev/null 2
   echo "FAIL: config get of an unknown key exited 0"
   rm -rf "$CFG_HOME"; exit 1
 fi
+CFG_CACHE_FILE="$CFG_HOME/not-a-directory"
+: > "$CFG_CACHE_FILE"
+if command -v cygpath >/dev/null 2>&1; then
+  CFG_CACHE_FILE=$(cygpath -m "$CFG_CACHE_FILE")
+fi
+if CFG_ERROR=$(CBM_CACHE_DIR="$CFG_CACHE_FILE" "$BINARY" config list 2>&1) ||
+   ! grep -Fq 'settings cache path is not a directory' <<<"$CFG_ERROR"; then
+  echo "FAIL: config startup did not explain that its cache path is a file"
+  echo "$CFG_ERROR"
+  rm -rf "$CFG_HOME"
+  exit 1
+fi
 rm -rf "$CFG_HOME"
-echo "OK: config get returns defaults and errors on unknown keys"
+echo "OK: config get returns defaults, rejects unknown keys, and explains invalid cache paths"
 
 echo "OK: search_graph found $TOTAL result(s) for 'compute'"
 

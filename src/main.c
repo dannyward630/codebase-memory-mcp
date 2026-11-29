@@ -2866,8 +2866,12 @@ int main(int argc, char **argv) {
     if ((role != CBM_DAEMON_PROCESS_STATELESS && role != CBM_DAEMON_PROCESS_HOOK_CLIENT) ||
         configure_stateless) {
         const char *settings_cache = cbm_resolve_cache_dir();
-        if (settings_cache && !cbm_runtime_settings_init(settings_cache)) {
-            (void)fprintf(stderr, "codebase-memory-mcp: could not load saved runtime settings\n");
+        const char *settings_error =
+            settings_cache ? cbm_runtime_settings_init_error(settings_cache) : NULL;
+        if (settings_error) {
+            (void)fprintf(stderr,
+                          "codebase-memory-mcp: could not load saved runtime settings: %s\n",
+                          settings_error);
             return EXIT_FAILURE;
         }
     }

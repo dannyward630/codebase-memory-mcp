@@ -8,6 +8,9 @@
  * subsystems. Saved environment values are immutable for this process; they
  * never enter the inherited process environment. */
 bool cbm_runtime_settings_init(const char *cache_dir);
+/* Same initialization with an optional diagnostic. NULL means success. Use
+ * the borrowed diagnostic before the next IPC validation on this thread. */
+const char *cbm_runtime_settings_init_error(const char *cache_dir);
 bool cbm_runtime_settings_initialized(void);
 
 /* JSON API. Returned strings use CBM_MEM_CLASS_OTHER; the caller releases them
