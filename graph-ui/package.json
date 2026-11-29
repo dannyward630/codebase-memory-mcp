@@ -58,7 +58,7 @@
     "@types/three": "0.183.1",
     "@vitejs/plugin-react": "4.7.0",
     "jsdom": "25.0.1",
-    "monaco-editor": "0.56.0",
+    "monaco-editor": "0.58.0",
     "playwright": "1.62.1",
     "three-stdlib": "2.36.1",
     "typescript": "5.9.3",
@@ -67,9 +67,6 @@
   },
   "overrides": {
     "sharp": "$sharp",
-    "monaco-editor": {
-      "dompurify": "3.4.16"
-    },
     "onnxruntime-node@1.24.3": {
       "adm-zip": "0.6.1",
       "global-agent": "4.1.3"
