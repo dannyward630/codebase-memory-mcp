@@ -660,8 +660,16 @@ if CFG_ERROR=$(CBM_CACHE_DIR="$CFG_CACHE_FILE" "$BINARY" config list 2>&1) ||
   rm -rf "$CFG_HOME"
   exit 1
 fi
+if CFG_RUNTIME_ERROR=$(CBM_CACHE_DIR="$CFG_HOME" CBM_RUNTIME_DIR="$CFG_CACHE_FILE" \
+    "$BINARY" config get auto_watch 2>&1) ||
+   ! grep -Fq 'runtime parent is not a directory' <<<"$CFG_RUNTIME_ERROR"; then
+  echo "FAIL: config startup did not explain that its runtime parent is a file"
+  echo "$CFG_RUNTIME_ERROR"
+  rm -rf "$CFG_HOME"
+  exit 1
+fi
 rm -rf "$CFG_HOME"
-echo "OK: config get returns defaults, rejects unknown keys, and explains invalid cache paths"
+echo "OK: config get returns defaults, rejects unknown keys, and explains invalid startup paths"
 
 echo "OK: search_graph found $TOTAL result(s) for 'compute'"
 

@@ -38,7 +38,7 @@ enum {
 /* Last private-namespace validation refusal, set at the exact failing check.
  * A bare "cache-private" status is undiagnosable in the field; the refusal
  * names the object and rule instead. Last-writer-wins, diagnostic only. */
-static char ipc_validation_detail_buffer[384];
+static CBM_TLS char ipc_validation_detail_buffer[384];
 
 static void ipc_validation_detail_set(const char *format, ...) {
     va_list arguments;
@@ -855,7 +855,20 @@ static bool unix_address_set(struct sockaddr_un *address, const char *path, sock
 
 static bool runtime_parent_valid(const char *path) {
     struct stat status;
-    return path && path[0] != '\0' && lstat(path, &status) == 0 && S_ISDIR(status.st_mode);
+    if (!path || !path[0]) {
+        ipc_validation_detail_set("runtime parent path is empty");
+        return false;
+    }
+    if (lstat(path, &status) != 0) {
+        ipc_validation_detail_set("could not inspect the runtime parent directory (errno %d)",
+                                  errno);
+        return false;
+    }
+    if (!S_ISDIR(status.st_mode)) {
+        ipc_validation_detail_set("runtime parent is not a directory");
+        return false;
+    }
+    return true;
 }
 
 static bool private_runtime_snapshot(int fd, const char *path, bool require_empty_acl,
@@ -1045,6 +1058,7 @@ static int connection_write_full(cbm_daemon_ipc_connection_t *connection, const 
 
 cbm_daemon_ipc_endpoint_t *cbm_daemon_ipc_endpoint_new(const char *instance_key,
                                                        const char *runtime_parent) {
+    ipc_validation_detail_buffer[0] = '\0';
     if (!instance_key_valid(instance_key)) {
         return NULL;
     }
@@ -1056,6 +1070,7 @@ cbm_daemon_ipc_endpoint_t *cbm_daemon_ipc_endpoint_new(const char *instance_key,
     const char *requested_parent = runtime_parent ? runtime_parent : default_parent;
     char canonical_parent[CBM_DAEMON_IPC_PATH_CAP];
     if (!cbm_canonical_path(requested_parent, canonical_parent, sizeof(canonical_parent))) {
+        ipc_validation_detail_set("could not resolve the runtime parent directory");
         return NULL;
     }
     const char *parent = canonical_parent;
@@ -5704,8 +5719,21 @@ FILE *cbm_daemon_ipc_private_log_open(const char *directory_path, const char *ba
 
 static bool win_parent_valid(const wchar_t *parent) {
     DWORD attributes = GetFileAttributesW(parent);
-    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
-           (attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        ipc_validation_detail_set(
+            "could not inspect the runtime parent directory (Windows error %lu)",
+            (unsigned long)GetLastError());
+        return false;
+    }
+    if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        ipc_validation_detail_set("runtime parent is not a directory");
+        return false;
+    }
+    if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        ipc_validation_detail_set("runtime parent is a reparse point");
+        return false;
+    }
+    return true;
 }
 
 static wchar_t *win_default_runtime_parent(void) {
@@ -5717,6 +5745,7 @@ static wchar_t *win_default_runtime_parent(void) {
 
 cbm_daemon_ipc_endpoint_t *cbm_daemon_ipc_endpoint_new(const char *instance_key,
                                                        const char *runtime_parent) {
+    ipc_validation_detail_buffer[0] = '\0';
     if (!instance_key_valid(instance_key)) {
         return NULL;
     }
@@ -5738,6 +5767,7 @@ cbm_daemon_ipc_endpoint_t *cbm_daemon_ipc_endpoint_new(const char *instance_key,
 
     char canonical_parent[CBM_DAEMON_IPC_PATH_CAP];
     if (!cbm_canonical_path(parent_utf8, canonical_parent, sizeof(canonical_parent))) {
+        ipc_validation_detail_set("could not resolve the runtime parent directory");
         free(parent_utf8);
         return NULL;
     }
