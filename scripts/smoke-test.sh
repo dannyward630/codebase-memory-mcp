@@ -3893,6 +3893,24 @@ sys.exit(0)
     exit 1
   fi
 
+  if [[ "$BINARY" == *.exe ]]; then
+    # The PowerShell installer uses LocalAppData instead of ~/.local/bin.
+    # Plain uninstall must select the running copy at that managed location.
+    PS_UNINSTALL_APPDATA="$UPDATE_HOME/uninstall-localappdata"
+    PS_UNINSTALL_BIN="$PS_UNINSTALL_APPDATA/Programs/codebase-memory-mcp/codebase-memory-mcp.exe"
+    mkdir -p "$(dirname "$PS_UNINSTALL_BIN")"
+    copy_smoke_binary "$BINARY" "$PS_UNINSTALL_BIN"
+    if ! PS_UNINSTALL_PLAN=$(HOME="$UPDATE_HOME" LOCALAPPDATA="$(cygpath -m "$PS_UNINSTALL_APPDATA")" \
+      "$PS_UNINSTALL_BIN" uninstall --dry-run -y 2>&1) ||
+       ! grep -Fq "$(cygpath -m "$PS_UNINSTALL_BIN")" <<<"$PS_UNINSTALL_PLAN" ||
+       [ ! -f "$PS_UNINSTALL_BIN" ]; then
+      echo "FAIL 14g: uninstall dry-run did not preserve and select the PowerShell install"
+      echo "$PS_UNINSTALL_PLAN"
+      exit 1
+    fi
+    echo "OK 14g: uninstall dry-run selected and preserved the PowerShell install"
+  fi
+
   smoke_rmtree "$UPDATE_HOME"
 
 else

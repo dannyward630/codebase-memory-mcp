@@ -1608,8 +1608,8 @@ static activation_unlink_status_t activation_unlink_expected(
 }
 
 #ifdef _WIN32
-static bool activation_windows_target_is_running_image(
-    const cbm_activation_transaction_t *transaction) {
+static bool activation_windows_identity_is_running_image(
+    const activation_file_identity_t *expected) {
     const DWORD capacity = 32768U;
     wchar_t *path = cbm_alloc(CBM_MEM_CLASS_OTHER, capacity * sizeof(*path));
     if (!path) {
@@ -1624,11 +1624,29 @@ static bool activation_windows_target_is_running_image(
     cbm_free(CBM_MEM_CLASS_OTHER, path);
     activation_file_identity_t identity;
     bool matches = activation_windows_identity(image, &identity, true) &&
-                   activation_identity_equal(&identity, &transaction->target_identity);
+                   activation_identity_equal(&identity, expected);
     if (image != INVALID_HANDLE_VALUE) {
         (void)CloseHandle(image);
     }
     return matches;
+}
+
+bool cbm_activation_transaction_path_is_running_image(const char *path) {
+    wchar_t *wide = activation_utf8_to_wide(path);
+    if (!wide) {
+        return false;
+    }
+    HANDLE file = CreateFileW(wide, FILE_READ_ATTRIBUTES,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                              OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    free(wide);
+    if (file == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    activation_file_identity_t identity;
+    bool valid = activation_windows_identity(file, &identity, true);
+    (void)CloseHandle(file);
+    return valid && activation_windows_identity_is_running_image(&identity);
 }
 
 /* The helper receives only handles, never a path it could reopen after exit.
@@ -2108,7 +2126,7 @@ cbm_activation_transaction_status_t cbm_activation_transaction_stage_removal(
 #ifdef _WIN32
     if (status == CBM_ACTIVATION_TRANSACTION_OK && (*transaction_out)->target_existed) {
         (*transaction_out)->self_removal =
-            activation_windows_target_is_running_image(*transaction_out);
+            activation_windows_identity_is_running_image(&(*transaction_out)->target_identity);
     }
 #endif
     return status;

@@ -22,6 +22,7 @@
 #include "foundation/compat.h"
 #include "foundation/compat_fs.h"
 #include "foundation/platform.h"
+#include "foundation/path_syntax_internal.h"
 #include "foundation/constants.h"
 #include "foundation/json_writer.h"
 #include "foundation/log.h"
@@ -14280,6 +14281,25 @@ static bool uninstall_decide_index_deletion(const char *home, bool requested, bo
     return true;
 }
 
+#ifdef _WIN32
+/* install.ps1 manages this location. A different running image must not
+ * select it merely because another copy is installed there. */
+static int cli_windows_uninstall_default_path(const char *leaf, char *target, size_t capacity) {
+    char appdata_buffer[CLI_BUF_1K];
+    const char *appdata =
+        cbm_safe_getenv("LOCALAPPDATA", appdata_buffer, sizeof(appdata_buffer), NULL);
+    if (!appdata || cbm_path_windows_absolute(appdata, strlen(appdata)) != CBM_PATH_SYNTAX_OK) {
+        return 0;
+    }
+    int length = snprintf(target, capacity, "%s/Programs/codebase-memory-mcp/%s", appdata, leaf);
+    if (length <= 0 || (size_t)length >= capacity ||
+        !cbm_activation_transaction_path_is_running_image(target)) {
+        return 0;
+    }
+    return length;
+}
+#endif
+
 int cbm_cmd_uninstall(int argc, char **argv) {
     /* `uninstall --help` used to UNINSTALL.
      *
@@ -14368,10 +14388,19 @@ int cbm_cmd_uninstall(int argc, char **argv) {
 #else
     static const char kBinaryLeaf[] = "codebase-memory-mcp";
 #endif
-    int bin_path_length = requested_bin_dir ? snprintf(bin_path_storage, sizeof(bin_path_storage),
+    int bin_path_length = 0;
+#ifdef _WIN32
+    if (!requested_bin_dir) {
+        bin_path_length = cli_windows_uninstall_default_path(kBinaryLeaf, bin_path_storage,
+                                                             sizeof(bin_path_storage));
+    }
+#endif
+    if (bin_path_length == 0) {
+        bin_path_length = requested_bin_dir ? snprintf(bin_path_storage, sizeof(bin_path_storage),
                                                        "%s/%s", requested_bin_dir, kBinaryLeaf)
                                             : snprintf(bin_path_storage, sizeof(bin_path_storage),
                                                        "%s/.local/bin/%s", home, kBinaryLeaf);
+    }
     if (bin_path_length <= 0 || (size_t)bin_path_length >= sizeof(bin_path_storage)) {
         (void)fprintf(stderr, "error: uninstall target path is too long\n");
         return CLI_TRUE;

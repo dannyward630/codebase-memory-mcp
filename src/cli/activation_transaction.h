@@ -94,6 +94,11 @@ const char *cbm_activation_transaction_backup_path(const cbm_activation_transact
 const char *cbm_activation_transaction_deferred_path(
     const cbm_activation_transaction_t *transaction);
 
+#ifdef _WIN32
+/* Whether this regular path and the running executable refer to the same file. */
+bool cbm_activation_transaction_path_is_running_image(const char *path);
+#endif
+
 const char *cbm_activation_transaction_status_message(cbm_activation_transaction_status_t status);
 
 /* Which security predicate refused the most recent transaction, as
