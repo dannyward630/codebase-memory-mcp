@@ -27,6 +27,7 @@ trap 'cbm_test_runtime_cleanup "$BINARY"; [ -z "$BENCH_TMP" ] || rm -rf -- "$BEN
 BENCH_TMP=$(mktemp -d)
 INDEX_ERR="$BENCH_TMP/index-stderr.log"
 DAEMON_START_LOG="$BENCH_TMP/daemon-start.log"
+QUERY_ERR="$BENCH_TMP/query-stderr.log"
 
 # Its output is kept for the failure path: the product names why a daemon did
 # not start, and that is the part an operator needs.
@@ -71,35 +72,49 @@ echo "Binary:  $BINARY"
 echo "Project: $PROJECT (indexed from $REPO)"
 echo ""
 
+FAILED=0
 run_case() {
     local label="$1"
     local request="$2"
-    local start end elapsed_ms result
+    local start end elapsed_ms result count rc=0
 
     start=$(date +%s%3N)
-    result=$(echo "$request" | "$BINARY" 2>/dev/null || true)
+    result=$(printf '%s\n' "$request" | "$BINARY" 2>"$QUERY_ERR") || rc=$?
     end=$(date +%s%3N)
     elapsed_ms=$(( end - start ))
 
-    local count
-    count=$(echo "$result" | python3 -c "
-import sys, json
+    if (( rc == 0 )) && count=$(printf '%s\n' "$result" | python3 -c '
+import json, sys
 try:
-    d = json.load(sys.stdin)
-    content = d.get('result', {}).get('content', [{}])[0].get('text', '{}')
-    obj = json.loads(content)
-    print(obj.get('total', obj.get('count', '?')))
-except Exception:
-    print('?')
-" 2>/dev/null || echo "?")
-
-    printf "  %-55s %5dms  (total=%s)\n" "$label" "$elapsed_ms" "$count"
+    response = json.load(sys.stdin)["result"]
+    if response.get("isError"):
+        sys.exit(1)
+    obj = json.loads(response["content"][0]["text"])
+    count = obj.get("total", obj.get("count"))
+    if type(count) is not int or count < 0:
+        sys.exit(1)
+    print(count)
+except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+    sys.exit(1)
+'); then
+        printf "  %-55s %5dms  (total=%s)\n" "$label" "$elapsed_ms" "$count"
+        return 0
+    fi
+    FAILED=1
+    printf 'Query failed (%s, binary exit %s)\n' "$label" "$rc" >&2
+    if [[ -s "$QUERY_ERR" ]]; then
+        cat "$QUERY_ERR" >&2
+    fi
+    if [[ -n "$result" ]]; then
+        printf 'Response (first 500 bytes): %.500s\n' "$result" >&2
+    fi
 }
 
 sg() {
     local project="$1"
     local args="$2"
-    printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_graph","arguments":{"project":"%s",%s}}}' \
+    # The benchmark reads JSON totals, while search_graph defaults to compact text.
+    printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_graph","arguments":{"format":"json","project":"%s",%s}}}' \
         "$project" "$args"
 }
 
@@ -115,3 +130,5 @@ echo "=== search_graph query= benchmarks (BM25 path) ==="
 run_case "query=controller service handler"                   "$(sg "$PROJECT" '"query":"controller service handler","limit":20')"
 run_case "query=user authentication permission role"          "$(sg "$PROJECT" '"query":"user authentication permission role","limit":20')"
 run_case "query=create update delete manage list view admin"  "$(sg "$PROJECT" '"query":"create update delete manage list view admin","limit":20')"
+
+exit "$FAILED"

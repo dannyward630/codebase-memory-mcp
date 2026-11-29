@@ -45,6 +45,17 @@ if [[ "${1-} ${2-}" == "cli index_repository" ]]; then
     echo "probe: index refused" >&2
     exit 1
 fi
+if [[ $# -eq 0 ]]; then
+    IFS= read -r query || exit 1
+    if [[ "$query" != *'"format":"json"'* ]]; then
+        printf '%s\n' '{"result":{"content":[{"text":"total: 2"}]}}'
+    elif [[ -n "${CBM_BENCH_PROBE_QUERY_REFUSED-}" ]]; then
+        printf '%s\n' '{"result":{"isError":true,"content":[{"text":"probe: query refused"}]}}'
+    else
+        printf '%s\n' '{"result":{"content":[{"text":"{\"total\":2}"}]}}'
+    fi
+    exit 0
+fi
 if [[ "${1-} ${2-}" == "daemon start" && -n "${CBM_BENCH_PROBE_START_REFUSED-}" ]]; then
     echo "probe: daemon start refused" >&2
     exit 1
@@ -266,6 +277,29 @@ grep -q -- '--- index/parse stderr ---' "$WORKDIR/search.out" ||
     fail "benchmark-search-graph hid the index stderr behind its own message"
 grep -q 'probe: index refused' "$WORKDIR/search.out" ||
     fail "benchmark-search-graph did not surface the cause of the index failure"
+
+# An index alone does not make a benchmark valid: each timed query must
+# request a machine-readable response and return its actual count.
+for scenario in query-ok query-refused; do
+    run_rc=0
+    CBM_CACHE_DIR="$CALLER_CACHE" \
+    CBM_RUNTIME_DIR="$CALLER_RUNTIME" \
+    CBM_BENCH_ENV_PROBE="$WORKDIR/$scenario-environment.log" \
+    CBM_BENCH_PROBE_INDEX_OK=1 \
+    CBM_BENCH_PROBE_QUERY_REFUSED="$(if [[ "$scenario" == query-refused ]]; then echo 1; fi)" \
+        "$ROOT/scripts/benchmark-search-graph.sh" "$ENV_PROBE" "$REPO" \
+        > "$WORKDIR/$scenario.out" 2>&1 || run_rc=$?
+    assert_isolated "benchmark-search-graph ($scenario)" "$WORKDIR/$scenario-environment.log"
+    if [[ "$scenario" == query-ok ]]; then
+        [[ "$run_rc" -eq 0 ]] || fail "benchmark-search-graph failed valid JSON queries"
+        [[ "$(grep -cF '(total=2)' "$WORKDIR/$scenario.out" || true)" == 8 ]] ||
+            fail "benchmark-search-graph did not report eight valid JSON query totals"
+    else
+        [[ "$run_rc" -ne 0 ]] || fail "benchmark-search-graph succeeded after MCP query errors"
+        grep -qF 'probe: query refused' "$WORKDIR/$scenario.out" ||
+            fail "benchmark-search-graph hid the failed query response"
+    fi
+done
 
 # A private daemon that does not start fails either harness, and the product's
 # own explanation has to reach the output: "did not start" alone leaves the
