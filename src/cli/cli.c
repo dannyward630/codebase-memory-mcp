@@ -7335,7 +7335,17 @@ static bool cli_windows_path_segment_equal(const wchar_t *segment, size_t segmen
                                     directory[directory_length - 1U] == L'\\')) {
         directory_length--;
     }
-    return segment_length == directory_length && _wcsnicmp(segment, directory, segment_length) == 0;
+    if (segment_length != directory_length) {
+        return false;
+    }
+    for (size_t i = 0; i < segment_length; i++) {
+        wchar_t left = segment[i] == L'\\' ? L'/' : segment[i];
+        wchar_t right = directory[i] == L'\\' ? L'/' : directory[i];
+        if (left != right && _wcsnicmp(segment + i, directory + i, 1) != 0) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static bool cli_windows_smoke_download_url_valid(void) {

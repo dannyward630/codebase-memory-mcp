@@ -21211,9 +21211,16 @@ TEST(cli_uninstall_removes_only_its_own_windows_user_path_entry_issue2117) {
     ok &= cli_test_read_smoke_path(key, readback, sizeof(readback)) == 0;
     ok &= wcscmp(readback, L"C:\\Tools\\alpha;C:\\Tools\\omega") == 0;
 
-    /* Scenario B — our entry in the MIDDLE: neighbours on both sides survive. */
+    /* An equivalent path with forward slashes must match the stored spelling. */
+    char bin_dir_forward[sizeof(bin_dir)];
+    snprintf(bin_dir_forward, sizeof(bin_dir_forward), "%s", bin_dir);
+    cbm_normalize_path_sep(bin_dir_forward);
     ok &= cli_test_set_smoke_path(key, seeded_middle) == 0;
-    ok &= cbm_cli_remove_windows_user_path_for_test(bin_dir, false) == 0; /* removed */
+    ok &= cbm_cli_ensure_windows_user_path_for_test(bin_dir_forward, false) == 1;
+    ok &= cbm_cli_remove_windows_user_path_for_test(bin_dir_forward, true) == 0;
+    ok &= cli_test_read_smoke_path(key, readback, sizeof(readback)) == 0;
+    ok &= wcscmp(readback, seeded_middle) == 0;
+    ok &= cbm_cli_remove_windows_user_path_for_test(bin_dir_forward, false) == 0;
     ok &= cli_test_read_smoke_path(key, readback, sizeof(readback)) == 0;
     ok &= wcscmp(readback, L"C:\\Tools\\alpha;C:\\Tools\\omega") == 0;
 
