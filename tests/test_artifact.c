@@ -646,6 +646,45 @@ TEST(artifact_roundtrip_non_ascii_paths) {
     PASS();
 }
 
+#ifdef _WIN32
+TEST(artifact_export_accepts_apostrophe_in_temp_path) {
+    setup_artifact_test();
+    create_test_db(g_db);
+    char temp[1200], imported[1200];
+    snprintf(temp, sizeof(temp), "%s/owner's temp", g_tmpdir);
+    snprintf(imported, sizeof(imported), "%s/imported.db", g_tmpdir);
+    ASSERT_TRUE(cbm_mkdir_p(temp, 0700));
+
+    const char *ambient = getenv("TEMP");
+    char *saved = ambient ? strdup(ambient) : NULL;
+    ASSERT_TRUE(!ambient || saved);
+    int changed = cbm_setenv("TEMP", temp, 1);
+    int fast =
+        changed == 0 ? cbm_artifact_export(g_db, g_repo, "test-proj", CBM_ARTIFACT_FAST) : -1;
+    int best = fast == 0 ? cbm_artifact_export(g_db, g_repo, "test-proj", CBM_ARTIFACT_BEST) : -1;
+    int restored = saved ? cbm_setenv("TEMP", saved, 1) : cbm_unsetenv("TEMP");
+    free(saved);
+    if (fast != 0 || best != 0) {
+        const char *error = cbm_artifact_export_last_error();
+        fprintf(stderr, "Artifact snapshot failed: %s\n", error ? error : "unknown");
+    }
+    int import_rc = best == 0 ? cbm_artifact_import(g_repo, imported) : -1;
+    cbm_store_t *store = import_rc == 0 ? cbm_store_open_path_query(imported) : NULL;
+    int nodes = store ? cbm_store_count_nodes(store, "test-proj") : -1;
+    if (store) {
+        cbm_store_close(store);
+    }
+    cleanup_dir(g_tmpdir);
+    ASSERT_EQ(changed, 0);
+    ASSERT_EQ(restored, 0);
+    ASSERT_EQ(fast, 0);
+    ASSERT_EQ(best, 0);
+    ASSERT_EQ(import_rc, 0);
+    ASSERT_EQ(nodes, 2);
+    PASS();
+}
+#endif
+
 TEST(artifact_export_rename_failure_logs_specific_error) {
     setup_artifact_test();
     create_test_db(g_db);
@@ -1420,6 +1459,9 @@ SUITE(artifact) {
     RUN_TEST(artifact_import_missing);
     RUN_TEST(artifact_gitattributes_created);
     RUN_TEST(artifact_roundtrip_non_ascii_paths);
+#ifdef _WIN32
+    RUN_TEST(artifact_export_accepts_apostrophe_in_temp_path);
+#endif
     RUN_TEST(artifact_export_rename_failure_logs_specific_error);
     RUN_TEST(pipeline_persistence_export_failure_returns_error);
     RUN_TEST(artifact_import_rejects_size_mismatch);

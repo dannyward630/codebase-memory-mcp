@@ -953,15 +953,21 @@ static char *prepare_snapshot_db(const char *db_path, size_t *out_size, bool str
         return NULL;
     }
 
-    char vacuum_sql[CBM_SZ_4K];
-    snprintf(vacuum_sql, sizeof(vacuum_sql), "VACUUM INTO '%s';", tmp_path);
-    char *errmsg = NULL;
-    int vrc = sqlite3_exec(raw_db, vacuum_sql, NULL, NULL, &errmsg);
+    sqlite3_stmt *vacuum = NULL;
+    int vrc = sqlite3_prepare_v2(raw_db, "VACUUM INTO ?1;", -1, &vacuum, NULL);
+    if (vrc == SQLITE_OK) {
+        vrc = sqlite3_bind_text(vacuum, 1, tmp_path, -1, SQLITE_STATIC);
+    }
+    if (vrc == SQLITE_OK) {
+        vrc = sqlite3_step(vacuum);
+    }
+    if (vrc != SQLITE_DONE) {
+        artifact_export_fail("vacuum_into", tmp_path, sqlite3_errmsg(raw_db), 0);
+    }
+    sqlite3_finalize(vacuum);
     sqlite3_close(raw_db);
 
-    if (vrc != SQLITE_OK) {
-        artifact_export_fail("vacuum_into", tmp_path, errmsg ? errmsg : sqlite3_errstr(vrc), 0);
-        sqlite3_free(errmsg);
+    if (vrc != SQLITE_DONE) {
         artifact_snapshot_tmp_close(&tmp);
         return NULL;
     }
