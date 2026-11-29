@@ -3899,7 +3899,7 @@ sys.exit(0)
     PS_UNINSTALL_APPDATA="$UPDATE_HOME/uninstall-localappdata"
     PS_UNINSTALL_BIN="$PS_UNINSTALL_APPDATA/Programs/codebase-memory-mcp/codebase-memory-mcp.exe"
     mkdir -p "$(dirname "$PS_UNINSTALL_BIN")"
-    copy_smoke_binary "$BINARY" "$PS_UNINSTALL_BIN"
+    copy_smoke_binary "$PS_UNINSTALL_BIN"
     if ! PS_UNINSTALL_PLAN=$(HOME="$UPDATE_HOME" LOCALAPPDATA="$(cygpath -m "$PS_UNINSTALL_APPDATA")" \
       "$PS_UNINSTALL_BIN" uninstall --dry-run -y 2>&1) ||
        ! grep -Fq "$(cygpath -m "$PS_UNINSTALL_BIN")" <<<"$PS_UNINSTALL_PLAN" ||
