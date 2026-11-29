@@ -375,6 +375,97 @@ TEST(parse_tree_conflict_marks_an_otherwise_normal_entry_changed) {
     PASS();
 }
 
+TEST(parse_reordered_entries_preserve_fingerprints) {
+    wc_fixture_t fixture;
+    ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_order"));
+    ASSERT_TRUE(wc_write(&fixture, "first.c", "int first;\n"));
+    ASSERT_TRUE(wc_write(&fixture, "second.c", "int second;\n"));
+    svn_entry_t forward[] = {{"first.c", "modified"}, {"second.c", "added"}};
+    svn_entry_t reverse[] = {forward[1], forward[0]};
+    cbm_svn_observation_t first = {0};
+    cbm_svn_observation_t second = {0};
+    ASSERT_EQ(parse_entries(fixture.root, fixture.xml, forward, 2, &first), CBM_SVN_PROBE_OK);
+    ASSERT_EQ(parse_entries(fixture.root, fixture.xml, reverse, 2, &second), CBM_SVN_PROBE_OK);
+    ASSERT_EQ(first.entry_count, 2);
+    ASSERT_EQ(second.entry_count, 2);
+    ASSERT_EQ(first.candidate_count, 2);
+    ASSERT_EQ(second.candidate_count, 2);
+    ASSERT_EQ(first.bytes_hashed, 23);
+    ASSERT_EQ(second.bytes_hashed, 23);
+    ASSERT_EQ(first.semantic_signature, second.semantic_signature);
+    ASSERT_EQ(first.content_signature, second.content_signature);
+    th_cleanup(fixture.base);
+    PASS();
+}
+
+TEST(parse_hashes_only_statuses_with_candidate_content) {
+    static const struct {
+        const char *item;
+        bool reads_content;
+    } cases[] = {
+        {"added", true}, {"deleted", false}, {"missing", false}, {"replaced", true},
+        {"conflicted", true}, {"obstructed", true}, {"ignored", true}, {"unversioned", true},
+    };
+    wc_fixture_t fixture;
+    ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_items"));
+    ASSERT_TRUE(wc_write(&fixture, "source.c", "int value;\n"));
+    char source[2048];
+    wc_path(&fixture, "source.c", source, sizeof(source));
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        svn_entry_t entries[] = {{source, cases[i].item}};
+        cbm_svn_observation_t observation = {0};
+        ASSERT_EQ(parse_entries(fixture.root, fixture.xml, entries, 1, &observation),
+                  CBM_SVN_PROBE_OK);
+        ASSERT_TRUE(observation.has_local_changes);
+        ASSERT_EQ(observation.entry_count, 1);
+        ASSERT_EQ(observation.candidate_count, cases[i].reads_content ? 1 : 0);
+        ASSERT_EQ(observation.bytes_hashed, cases[i].reads_content ? sizeof("int value;\n") - 1 : 0);
+    }
+    th_cleanup(fixture.base);
+    PASS();
+}
+
+TEST(parse_mixed_revisions_moves_and_property_conflicts) {
+    wc_fixture_t fixture;
+    ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_moves"));
+    static const char content[] = "int moved;\n";
+    ASSERT_TRUE(wc_write(&fixture, "new-name.c", content));
+    ASSERT_TRUE(wc_write(&fixture, "properties.c", "int unchanged;\n"));
+
+    static const char status[] =
+        "<?xml version=\"1.0\"?><status><target path=\"%s\">"
+        "<entry path=\"old-name.c\"><wc-status item=\"deleted\" props=\"none\" "
+        "revision=\"4\" moved-to=\"%s\"/></entry>"
+        "<entry path=\"%s\"><wc-status item=\"added\" props=\"none\" "
+        "copied=\"true\" moved-from=\"old-name.c\"/></entry>"
+        "<entry path=\"properties.c\"><wc-status item=\"normal\" props=\"conflicted\" "
+        "revision=\"%d\"/></entry>"
+        "</target></status>";
+    char xml[8192];
+    snprintf(xml, sizeof(xml), status, fixture.root, "new-name.c", "new-name.c", 7);
+    cbm_svn_observation_t literal = {0};
+    ASSERT_EQ(parse_xml(fixture.root, fixture.xml, xml, &literal), CBM_SVN_PROBE_OK);
+    ASSERT_TRUE(literal.has_local_changes);
+    ASSERT_EQ(literal.entry_count, 3);
+    ASSERT_EQ(literal.candidate_count, 1);
+    ASSERT_EQ(literal.bytes_hashed, sizeof(content) - 1);
+
+    snprintf(xml, sizeof(xml), status, fixture.root, "new&#45;name.c", "new&#x2d;name.c", 7);
+    cbm_svn_observation_t encoded = {0};
+    ASSERT_EQ(parse_xml(fixture.root, fixture.xml, xml, &encoded), CBM_SVN_PROBE_OK);
+    ASSERT_TRUE(encoded.semantic_signature == literal.semantic_signature);
+    ASSERT_TRUE(encoded.content_signature == literal.content_signature);
+
+    snprintf(xml, sizeof(xml), status, fixture.root, "new-name.c", "new-name.c", 8);
+    cbm_svn_observation_t updated = {0};
+    ASSERT_EQ(parse_xml(fixture.root, fixture.xml, xml, &updated), CBM_SVN_PROBE_OK);
+    ASSERT_TRUE(updated.semantic_signature != literal.semantic_signature);
+    ASSERT_TRUE(updated.content_signature == literal.content_signature);
+
+    th_cleanup(fixture.base);
+    PASS();
+}
+
 TEST(parse_empty_target_is_not_a_working_copy) {
     wc_fixture_t fixture;
     ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_not_wc"));
@@ -923,6 +1014,9 @@ SUITE(svn_state) {
     RUN_TEST(parse_file_and_directory_externals_follow_reported_status);
     RUN_TEST(parse_reads_svn_1_14_layout_with_nested_commit_and_lock);
     RUN_TEST(parse_tree_conflict_marks_an_otherwise_normal_entry_changed);
+    RUN_TEST(parse_reordered_entries_preserve_fingerprints);
+    RUN_TEST(parse_hashes_only_statuses_with_candidate_content);
+    RUN_TEST(parse_mixed_revisions_moves_and_property_conflicts);
     RUN_TEST(parse_empty_target_is_not_a_working_copy);
     RUN_TEST(parse_rejects_entries_outside_the_root);
     RUN_TEST(walk_skips_discovery_excluded_candidate_directory);
