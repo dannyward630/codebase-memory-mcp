@@ -569,6 +569,55 @@ TEST(parse_status_from_a_sparse_mixed_revision_checkout) {
     PASS();
 }
 
+TEST(parse_switched_directory_at_the_same_revision) {
+    /* SVN 1.14.5 emits switched="true" on the directory row after a
+     * same-revision switch. Nested commit metadata is omitted here. */
+    static const char status[] =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><status><target path=\".\">"
+        "<entry path=\".\"><wc-status item=\"normal\" revision=\"3\" props=\"none\"/></entry>"
+        "<entry path=\"other.c\"><wc-status item=\"normal\" revision=\"3\" props=\"none\"/></entry>"
+        "<entry path=\"src\"><wc-status item=\"normal\" revision=\"3\" props=\"none\"%s/></entry>"
+        "<entry path=\"src/selected.c\"><wc-status item=\"%s\" revision=\"3\" props=\"none\"/>"
+        "</entry></target></status>";
+    const char switched[] = " switched=\"true\"";
+    const char edited[] = "int edited_selected;\n";
+    wc_fixture_t fixture;
+    ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_switch"));
+    ASSERT_TRUE(wc_write(&fixture, "other.c", "int other;\n"));
+    ASSERT_TRUE(wc_write(&fixture, "src/selected.c", "int selected;\n"));
+
+    char xml[2048];
+    snprintf(xml, sizeof(xml), status, "", "normal");
+    cbm_svn_observation_t before = {0};
+    ASSERT_EQ(parse_xml(fixture.root, fixture.xml, xml, &before), CBM_SVN_PROBE_OK);
+    ASSERT_FALSE(before.has_local_changes);
+    ASSERT_EQ(before.entry_count, 4);
+    ASSERT_EQ(before.candidate_count, 0);
+
+    snprintf(xml, sizeof(xml), status, switched, "normal");
+    cbm_svn_observation_t after = {0};
+    ASSERT_EQ(parse_xml(fixture.root, fixture.xml, xml, &after), CBM_SVN_PROBE_OK);
+    ASSERT_FALSE(after.has_local_changes);
+    ASSERT_EQ(after.entry_count, before.entry_count);
+    ASSERT_EQ(after.candidate_count, 0);
+    ASSERT_EQ(after.bytes_hashed, 0);
+    ASSERT_NEQ(after.semantic_signature, before.semantic_signature);
+    ASSERT_EQ(after.content_signature, before.content_signature);
+
+    ASSERT_TRUE(wc_write(&fixture, "src/selected.c", edited));
+    snprintf(xml, sizeof(xml), status, switched, "modified");
+    cbm_svn_observation_t changed = {0};
+    ASSERT_EQ(parse_xml(fixture.root, fixture.xml, xml, &changed), CBM_SVN_PROBE_OK);
+    ASSERT_TRUE(changed.has_local_changes);
+    ASSERT_EQ(changed.entry_count, 4);
+    ASSERT_EQ(changed.candidate_count, 1);
+    ASSERT_EQ(changed.bytes_hashed, sizeof(edited) - 1);
+    ASSERT_NEQ(changed.content_signature, after.content_signature);
+
+    th_cleanup(fixture.base);
+    PASS();
+}
+
 TEST(parse_empty_target_is_not_a_working_copy) {
     wc_fixture_t fixture;
     ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_not_wc"));
@@ -1121,6 +1170,7 @@ SUITE(svn_state) {
     RUN_TEST(parse_hashes_only_statuses_with_candidate_content);
     RUN_TEST(parse_mixed_revisions_moves_and_property_conflicts);
     RUN_TEST(parse_status_from_a_sparse_mixed_revision_checkout);
+    RUN_TEST(parse_switched_directory_at_the_same_revision);
     RUN_TEST(parse_empty_target_is_not_a_working_copy);
     RUN_TEST(parse_rejects_entries_outside_the_root);
     RUN_TEST(walk_skips_discovery_excluded_candidate_directory);
