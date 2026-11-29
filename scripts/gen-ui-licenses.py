@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Emit a markdown license appendix for the external graph-UI asset pack.
+"""Emit a markdown license appendix for the embedded Graph UI.
 
 Usage: gen-ui-licenses.py <graph-ui-dir>
 
@@ -7,13 +7,15 @@ Walks the PRODUCTION dependency tree (npm ls --omit=dev) — the packages
 whose code is compiled into the UI bundle — and prints, for each unique
 package, its declared license and the verbatim license file text found in
 node_modules. Build-time tooling (vite, tailwind, lightningcss, ...) is
-excluded: its code does not ship in the bundle.
+excluded unless shipped. Monaco and its embedded DOMPurify are included
+explicitly because the editor is classified as a development dependency.
 
 Called by gen-third-party-notices.sh when node_modules is present (the
 with-ui packaging path). Output is deterministic (sorted by name@version).
 """
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 
@@ -65,7 +67,42 @@ def declared_license(pkg_dir):
     return str(lic)
 
 
+def bundled_editor_notices(ui_dir):
+    root = Path(ui_dir)
+    lock = json.loads((root / "package-lock.json").read_text(encoding="utf-8"))
+    monaco = lock.get("packages", {}).get("node_modules/monaco-editor")
+    if monaco is None:
+        return []
+
+    editor = root / "node_modules/monaco-editor"
+    editor_version = monaco["version"]
+    sanitizer_version = monaco["dependencies"]["dompurify"]
+    installed = json.loads((editor / "package.json").read_text(encoding="utf-8"))
+    if installed["version"] != editor_version:
+        raise ValueError(f"Installed Monaco version differs from the lockfile ({editor_version})")
+
+    for sanitizer in (editor / "node_modules/dompurify", root / "node_modules/dompurify"):
+        manifest = sanitizer / "package.json"
+        if manifest.is_file():
+            metadata = json.loads(manifest.read_text(encoding="utf-8"))
+            if metadata["version"] == sanitizer_version:
+                break
+    else:
+        raise ValueError(f"Missing license package for bundled DOMPurify {sanitizer_version}")
+
+    return [
+        ("monaco-editor", editor_version, installed["license"], [
+            (editor / "LICENSE").read_text(encoding="utf-8").strip(),
+            (editor / "ThirdPartyNotices.txt").read_text(encoding="utf-8").strip(),
+        ]),
+        ("dompurify", sanitizer_version, metadata["license"], [
+            (sanitizer / "LICENSE").read_text(encoding="utf-8").strip(),
+        ]),
+    ]
+
+
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")
     ui_dir = sys.argv[1]
     # shell=True so the npm shim resolves on every platform (npm.cmd on
     # Windows is not found by bare-name exec). Constant command, no injection.
@@ -78,13 +115,23 @@ def main():
     excluded = set()
     collect(ui_dir, tree.get("dependencies"), pkgs, excluded)
 
-    print("## External Graph UI asset pack — bundled npm packages")
+    try:
+        editor_notices = bundled_editor_notices(ui_dir)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        sys.exit(f"Cannot generate embedded editor notices: {error}")
+
+    print("## Embedded Graph UI — bundled npm packages")
     print()
-    print("The `-ui` archives ship a compiled frontend asset pack beside the binary.")
-    print("The packages below are its production dependency tree; license texts are")
-    print("reproduced verbatim from the packages as installed at build time.")
-    print("The whole production dependency tree is covered conservatively.")
+    print("This list covers the production dependency tree and the bundled editor.")
+    print("License texts are reproduced from the installed packages.")
     print()
+
+    for name, version, license_id, texts in editor_notices:
+        pkgs.discard((name, version))
+        print(f"### {name}@{version} — {license_id}")
+        print()
+        print("\n\n".join(texts))
+        print()
 
     for name, version in sorted(pkgs):
         pkg_dir = os.path.join(ui_dir, "node_modules", *name.split("/"))
