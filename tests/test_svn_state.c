@@ -466,6 +466,78 @@ TEST(parse_mixed_revisions_moves_and_property_conflicts) {
     PASS();
 }
 
+TEST(parse_status_from_a_sparse_mixed_revision_checkout) {
+    /* Captured with SVN 1.14.5: `svn status --xml --verbose -- .` in a
+     * depth-empty r2 working copy with kept/ expanded at r3. */
+    static const char xml[] =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<status>\n"
+        "<target\n"
+        "   path=\".\">\n"
+        "<entry\n"
+        "   path=\".\">\n"
+        "<wc-status\n"
+        "   item=\"normal\"\n"
+        "   revision=\"2\"\n"
+        "   props=\"none\">\n"
+        "<commit\n"
+        "   revision=\"2\">\n"
+        "<author>root</author>\n"
+        "<date>2026-11-29T08:43:43.511933Z</date>\n"
+        "</commit>\n"
+        "</wc-status>\n"
+        "</entry>\n"
+        "<entry\n"
+        "   path=\"kept\">\n"
+        "<wc-status\n"
+        "   item=\"normal\"\n"
+        "   revision=\"3\"\n"
+        "   props=\"none\">\n"
+        "<commit\n"
+        "   revision=\"3\">\n"
+        "<author>root</author>\n"
+        "<date>2026-11-29T08:43:43.535568Z</date>\n"
+        "</commit>\n"
+        "</wc-status>\n"
+        "</entry>\n"
+        "<entry\n"
+        "   path=\"kept/compute.c\">\n"
+        "<wc-status\n"
+        "   props=\"none\"\n"
+        "   item=\"modified\"\n"
+        "   revision=\"3\">\n"
+        "<commit\n"
+        "   revision=\"3\">\n"
+        "<author>root</author>\n"
+        "<date>2026-11-29T08:43:43.535568Z</date>\n"
+        "</commit>\n"
+        "</wc-status>\n"
+        "</entry>\n"
+        "</target>\n"
+        "</status>\n";
+    wc_fixture_t fixture;
+    ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_sparse_mixed"));
+    const char before_content[] = "int compute(void) { return 3; }\n";
+    ASSERT_TRUE(wc_write(&fixture, "kept/compute.c", before_content));
+
+    cbm_svn_observation_t before = {0};
+    ASSERT_EQ(parse_xml(fixture.root, fixture.xml, xml, &before), CBM_SVN_PROBE_OK);
+    ASSERT_TRUE(before.has_local_changes);
+    ASSERT_EQ(before.entry_count, 3);
+    ASSERT_EQ(before.candidate_count, 1);
+    ASSERT_EQ(before.bytes_hashed, sizeof(before_content) - 1);
+
+    ASSERT_TRUE(wc_write(&fixture, "kept/compute.c", "int compute(void) { return 4; }\n"));
+    cbm_svn_observation_t after = {0};
+    ASSERT_EQ(parse_xml(fixture.root, fixture.xml, xml, &after), CBM_SVN_PROBE_OK);
+    ASSERT_EQ(after.semantic_signature, before.semantic_signature);
+    ASSERT_NEQ(after.content_signature, before.content_signature);
+    ASSERT_EQ(after.candidate_count, before.candidate_count);
+
+    th_cleanup(fixture.base);
+    PASS();
+}
+
 TEST(parse_empty_target_is_not_a_working_copy) {
     wc_fixture_t fixture;
     ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_not_wc"));
@@ -1017,6 +1089,7 @@ SUITE(svn_state) {
     RUN_TEST(parse_reordered_entries_preserve_fingerprints);
     RUN_TEST(parse_hashes_only_statuses_with_candidate_content);
     RUN_TEST(parse_mixed_revisions_moves_and_property_conflicts);
+    RUN_TEST(parse_status_from_a_sparse_mixed_revision_checkout);
     RUN_TEST(parse_empty_target_is_not_a_working_copy);
     RUN_TEST(parse_rejects_entries_outside_the_root);
     RUN_TEST(walk_skips_discovery_excluded_candidate_directory);
