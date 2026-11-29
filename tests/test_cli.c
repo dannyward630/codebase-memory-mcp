@@ -13253,6 +13253,24 @@ TEST(cli_uninstall_help_does_not_uninstall_issue1038) {
     PASS();
 }
 
+TEST(cli_install_and_update_help_precedes_other_options) {
+    char *install_argv[] = {(char *)"--dry-run", (char *)"--force", (char *)"--help"};
+    char *update_argv[] = {(char *)"--dry-run", (char *)"--force", (char *)"-h"};
+    cli_fd_capture_t capture;
+    cli_fd_capture_begin(&capture, stdout, STDOUT_FILENO);
+    int install_rc = cbm_cmd_install(3, install_argv);
+    int update_rc = cbm_cmd_update(3, update_argv);
+    char *output = cli_fd_capture_end(&capture);
+
+    ASSERT_EQ(install_rc, 0);
+    ASSERT_EQ(update_rc, 0);
+    ASSERT_NOT_NULL(output);
+    ASSERT_NOT_NULL(strstr(output, "Usage: codebase-memory-mcp install"));
+    ASSERT_NOT_NULL(strstr(output, "Usage: codebase-memory-mcp update"));
+    free(output);
+    PASS();
+}
+
 TEST(cli_opencode_config_dir_detects_without_retargeting_global_json) {
     char tmpdir[256];
     snprintf(tmpdir, sizeof(tmpdir), "/tmp/cli-opencode-dir-XXXXXX");
@@ -21980,6 +21998,7 @@ SUITE(cli) {
     RUN_TEST(cli_opencode_accepts_entry_annotated_with_enabled_issue1630);
     RUN_TEST(cli_opencode_still_refuses_foreign_command_issue1630);
     RUN_TEST(cli_uninstall_help_does_not_uninstall_issue1038);
+    RUN_TEST(cli_install_and_update_help_precedes_other_options);
     RUN_TEST(cli_opencode_config_dir_detects_without_retargeting_global_json);
     RUN_TEST(cli_kiro_and_hermes_homes_are_honored);
     RUN_TEST(cli_detect_agents_finds_official_kiro_cli_executable);

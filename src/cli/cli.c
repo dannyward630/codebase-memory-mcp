@@ -8498,6 +8498,15 @@ void cbm_set_auto_answer_for_test(int value) {
     g_auto_answer = value;
 }
 
+static bool cli_help_requested(int argc, char **argv) {
+    for (int i = 0; argv && i < argc; i++) {
+        if (argv[i] && (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void parse_auto_answer(int argc, char **argv) {
     for (int i = 0; i < argc; i++) {
         if (strcmp(argv[i], "-y") == 0 || strcmp(argv[i], "--yes") == 0) {
@@ -12545,6 +12554,25 @@ static int cli_install_activate(void *opaque) {
 }
 
 int cbm_cmd_install(int argc, char **argv) {
+    if (cli_help_requested(argc, argv)) {
+        printf("Usage: codebase-memory-mcp install [options]\n\n"
+               "Install the binary and register it with supported coding clients.\n\n"
+               "Options:\n"
+               "  --dir=PATH           Set the binary installation directory\n"
+               "  --force              Replace an existing installed copy\n"
+               "  --force-binary       Install a copy even for package-managed binaries\n"
+               "  --skip-binary        Configure clients without placing a binary\n"
+               "  --skip-config        Install the binary without configuring clients\n"
+               "  --clients[=TOKENS]   Select clients, or list the tokens when omitted\n"
+               "  --hooks|--no-hooks   Enable or disable agent hooks\n"
+               "  --reset-indexes      Request deletion of existing project indexes\n"
+               "  --plan               Print the install plan as JSON\n"
+               "  --dry-run            Show what would change\n"
+               "  -y, --yes           Answer yes to prompts\n"
+               "  -n, --no            Answer no to prompts\n"
+               "  -h, --help          Show this help and exit\n");
+        return CLI_OK;
+    }
     parse_auto_answer(argc, argv);
     g_client_selection = NULL;
     bool dry_run = false;
@@ -14285,23 +14313,20 @@ int cbm_cmd_uninstall(int argc, char **argv) {
      *
      * Checked before parse_auto_answer so a `-y` sitting elsewhere on the line
      * cannot auto-confirm the destruction we are trying to prevent. */
-    for (int i = 0; i < argc; i++) {
-        if (argv && argv[i] && (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0)) {
-            printf(
-                "Usage: codebase-memory-mcp uninstall [options]\n\n"
-                "Removes the codebase-memory-mcp binary and its agent configurations.\n"
-                "THIS IS DESTRUCTIVE. Project indexes are kept by default. An interactive\n"
-                "terminal is asked separately; the default answer is to keep them.\n\n"
-                "Options:\n"
-                "  --dry-run          Show what would be removed, change nothing\n"
-                "  --dir=PATH         Uninstall from a custom install directory\n"
-                "  --delete-indexes   Also delete every project index (overrides --no)\n"
-                "  -y, --yes          Do not prompt; indexes are kept unless explicitly deleted\n"
-                "  -n, --no           Decline prompts; --delete-indexes still takes precedence\n"
-                "  -h, --help         Show this help and exit\n\n"
-                "Run with --dry-run first if you are unsure.\n");
-            return CLI_OK;
-        }
+    if (cli_help_requested(argc, argv)) {
+        printf("Usage: codebase-memory-mcp uninstall [options]\n\n"
+               "Removes the codebase-memory-mcp binary and its agent configurations.\n"
+               "THIS IS DESTRUCTIVE. Project indexes are kept by default. An interactive\n"
+               "terminal is asked separately; the default answer is to keep them.\n\n"
+               "Options:\n"
+               "  --dry-run          Show what would be removed, change nothing\n"
+               "  --dir=PATH         Uninstall from a custom install directory\n"
+               "  --delete-indexes   Also delete every project index (overrides --no)\n"
+               "  -y, --yes          Do not prompt; indexes are kept unless explicitly deleted\n"
+               "  -n, --no           Decline prompts; --delete-indexes still takes precedence\n"
+               "  -h, --help         Show this help and exit\n\n"
+               "Run with --dry-run first if you are unsure.\n");
+        return CLI_OK;
     }
     parse_auto_answer(argc, argv);
     bool dry_run = false;
@@ -14955,6 +14980,11 @@ bool cbm_cli_installer_beside_binary(const char *dir) {
 }
 
 int cbm_cmd_update(int argc, char **argv) {
+    if (cli_help_requested(argc, argv)) {
+        printf("Usage: codebase-memory-mcp update [-h|--help]\n\n"
+               "Print the installer command for updating codebase-memory-mcp.\n");
+        return CLI_OK;
+    }
     parse_auto_answer(argc, argv);
 
     bool dry_run = false;
