@@ -60,7 +60,11 @@ class BrowserLicenseInventory(unittest.TestCase):
         }
         self.write_proof()
         self.tree = {"dependencies": {
-            "@huggingface/transformers": {"version": "4.2.0", "dependencies": {}}}}
+            "@huggingface/transformers": {
+                "version": "4.2.0",
+                "path": str(self.ui / "node_modules/@huggingface/transformers"),
+                "dependencies": {},
+            }}}
         self.bin = Path(self.tmp.name) / "bin"
         self.bin.mkdir()
         shim = self.bin / "npm.py"
@@ -79,7 +83,7 @@ class BrowserLicenseInventory(unittest.TestCase):
     def add_transformers_dependency(self, name, version, license_id, **platform):
         self.package(name, version, license_id, **platform)
         deps = self.tree["dependencies"]["@huggingface/transformers"]["dependencies"]
-        deps[name] = {"version": version}
+        deps[name] = {"version": version, "path": str(self.ui / "node_modules" / name)}
 
     def write_proof(self):
         path = self.ui / ".vite/license-build.json"
@@ -107,6 +111,27 @@ class BrowserLicenseInventory(unittest.TestCase):
         result = self.run_script("gen-ui-licenses.py")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("### @huggingface/transformers@4.2.0", result.stdout)
+
+    def test_notices_and_gate_use_the_nested_installed_package(self):
+        self.add_transformers_dependency("dual-package", "1.0.0", "MIT")
+        nested = self.ui / "node_modules/@huggingface/transformers/node_modules/dual-package"
+        nested.mkdir(parents=True)
+        (nested / "package.json").write_text(json.dumps({"version": "2.0.0", "license": "LGPL-3.0-or-later"}))
+        (nested / "LICENSE").write_text("Nested package license")
+        self.tree["dependencies"]["dual-package"] = {
+            "version": "1.0.0", "path": str(self.ui / "node_modules/dual-package"),
+        }
+        self.tree["dependencies"]["@huggingface/transformers"]["dependencies"]["dual-package"] = {
+            "version": "2.0.0", "path": str(nested),
+        }
+        notices = self.run_script("gen-ui-licenses.py")
+        self.assertEqual(notices.returncode, 0, notices.stderr)
+        self.assertIn("### dual-package@1.0.0", notices.stdout)
+        self.assertIn("### dual-package@2.0.0", notices.stdout)
+        self.assertIn("Nested package license", notices.stdout)
+        gate = self.run_script("license-gate-check-npm.py")
+        self.assertNotEqual(gate.returncode, 0, gate.stdout + gate.stderr)
+        self.assertIn("dual-package@2.0.0: LGPL-3.0-or-later", gate.stdout)
 
     def test_lgpl_package_blocks_even_when_unshipped(self):
         # No exception for "installed but not bundled": sharp's wasm build
