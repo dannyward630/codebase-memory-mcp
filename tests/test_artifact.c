@@ -2,6 +2,7 @@
  * test_artifact.c — Tests for persistent artifact export/import.
  */
 #include "test_framework.h"
+#include "test_helpers.h"
 #include "sqlite3.h" /* vendored/sqlite3 — seed a legacy project_summaries row in ADR tests */
 #include "store/store.h"
 #include "pipeline/artifact.h"
@@ -22,6 +23,7 @@
 /* ── Helpers ─────────────────────────────────────────────────────── */
 
 static char g_tmpdir[1024];
+static bool g_tmpdir_created;
 static char g_repo[1024];
 static char g_db[1024];
 enum { ART_TEST_LOG_BUF = 32768 };
@@ -30,7 +32,7 @@ static CBMLogLevel g_prev_log_level;
 
 static void setup_artifact_test(void) {
     snprintf(g_tmpdir, sizeof(g_tmpdir), "%s/cbm_test_artifact_XXXXXX", cbm_tmpdir());
-    cbm_mkdtemp(g_tmpdir);
+    g_tmpdir_created = cbm_mkdtemp(g_tmpdir) != NULL;
 
     snprintf(g_repo, sizeof(g_repo), "%s/repo", g_tmpdir);
     cbm_mkdir_p(g_repo, 0755);
@@ -60,9 +62,29 @@ static void create_test_db(const char *path) {
 }
 
 static void cleanup_dir(const char *path) {
-    char cmd[2048];
-    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", path);
-    (void)system(cmd);
+    char parent[sizeof(g_tmpdir)], fixture[sizeof(g_tmpdir)];
+    cbm_path_info_t info;
+    if (!g_tmpdir_created || strcmp(path, g_tmpdir) != 0 ||
+        cbm_path_info_utf8(path, &info) != CBM_PATH_INFO_OK || !info.is_directory ||
+        info.is_symlink || !cbm_canonical_path(cbm_tmpdir(), parent, sizeof(parent)) ||
+        !cbm_canonical_path(path, fixture, sizeof(fixture))) {
+        return;
+    }
+    cbm_normalize_path_sep(parent);
+    cbm_normalize_path_sep(fixture);
+    size_t length = strlen(parent);
+    while (length && parent[length - 1] == '/') {
+        length--;
+    }
+    if (strncmp(fixture, parent, length) != 0 || fixture[length] != '/' ||
+        strchr(fixture + length + 1, '/') ||
+        strncmp(fixture + length + 1, "cbm_test_artifact_", sizeof("cbm_test_artifact_") - 1) !=
+            0) {
+        return;
+    }
+    if (th_rmtree(fixture) != 0) {
+        fprintf(stderr, "could not clean artifact fixture %s\n", fixture);
+    }
 }
 
 /* Remove a destination graph DB (+ its -wal/-shm/-journal) while leaving the ADR
@@ -867,6 +889,7 @@ TEST(artifact_fast_export_snapshots_live_wal_store) {
     /* Torn snapshot = the WAL-resident rows are missing. */
     ASSERT_EQ(cbm_store_count_nodes(imp, "test-proj"), WAL_NODES);
     cbm_store_close(imp);
+    cleanup_dir(g_tmpdir);
     PASS();
 }
 
@@ -922,6 +945,7 @@ TEST(store_deep_integrity_detects_page_corruption) {
     ASSERT_NOT_NULL(bad);
     ASSERT_FALSE(cbm_store_check_integrity_deep(bad));
     cbm_store_close(bad);
+    cleanup_dir(g_tmpdir);
     PASS();
 }
 

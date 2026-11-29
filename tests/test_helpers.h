@@ -114,11 +114,18 @@ static inline int th_rmtree(const char *path) {
     /* The platform wrappers preserve UTF-8 and add the extended-length prefix
      * on Windows; narrow CRT stat() silently treats paths beyond MAX_PATH as
      * absent and leaves their parents nonempty. */
-    if (!cbm_file_exists(path)) {
-        return 0; /* doesn't exist — success */
+    cbm_path_info_t info;
+    int status = cbm_path_info_utf8(path, &info);
+    if (status == CBM_PATH_INFO_ABSENT) {
+        return 0;
     }
-
-    if (!cbm_is_dir(path)) {
+    if (status != CBM_PATH_INFO_OK) {
+        return -1;
+    }
+    if (info.is_symlink) {
+        return info.is_directory ? cbm_rmdir(path) : cbm_unlink(path);
+    }
+    if (!info.is_directory) {
         return th_unlink_force(path);
     }
 
@@ -135,15 +142,9 @@ static inline int th_rmtree(const char *path) {
             continue;
         }
         char child[1024];
-        snprintf(child, sizeof(child), "%s/%s", path, entry->name);
-        if (entry->is_dir) {
-            if (th_rmtree(child) != 0) {
-                rc = -1;
-            }
-        } else {
-            if (th_unlink_force(child) != 0) {
-                rc = -1;
-            }
+        int length = snprintf(child, sizeof(child), "%s/%s", path, entry->name);
+        if (length < 0 || (size_t)length >= sizeof(child) || th_rmtree(child) != 0) {
+            rc = -1;
         }
     }
     cbm_closedir(d);
