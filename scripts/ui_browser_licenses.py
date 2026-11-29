@@ -11,6 +11,7 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
+import subprocess
 import sys
 
 
@@ -19,6 +20,28 @@ BROWSER_ENTRY = "node_modules/@huggingface/transformers/dist/transformers.web.js
 # empty `ignore-modules:sharp` stub. Updating it requires a new source review.
 BROWSER_SHA256 = "25e0cbdf5df922996299fcd2cf835101ba979b134389a0dcc54f92022ca7e0ff"
 SHARP_INPUT = re.compile(r"(^|[/\\])(sharp|@img[/\\]sharp[^/\\?]*)([/\\?]|$)")
+
+
+def npm_production_tree(ui_dir):
+    # A constant shell command resolves npm.cmd on Windows.
+    result = subprocess.run(
+        "npm ls --omit=dev --all --json",
+        shell=True, cwd=ui_dir, capture_output=True, encoding="utf-8", errors="replace",
+    )
+    if result.returncode:
+        detail = result.stderr.strip()
+        raise ValueError(f"npm ls failed ({result.returncode})" + (f": {detail}" if detail else ""))
+    try:
+        tree = json.loads(result.stdout)
+    except ValueError as error:
+        raise ValueError(f"npm ls returned invalid JSON: {error}") from error
+    if not isinstance(tree, dict):
+        raise ValueError("npm ls did not return a dependency tree")
+    if tree.get("problems") or tree.get("error"):
+        raise ValueError("npm ls reported problems in the dependency tree")
+    if "dependencies" in tree and not isinstance(tree["dependencies"], dict):
+        raise ValueError("npm ls returned an invalid dependencies field")
+    return tree
 
 
 def sha256(path):
