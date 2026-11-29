@@ -14754,7 +14754,9 @@ TEST(cli_claude_session_hook_preserves_user_entry) {
     test_mkdirp(config_dir);
     write_test_file(settings_path, "{\"hooks\":{\"SessionStart\":[{\"matcher\":\"startup\","
                                    "\"hooks\":[{\"type\":\"command\","
-                                   "\"command\":\"echo user-session-hook\"}]}]}}\n");
+                                   "\"command\":\"echo user-session-hook\"}]},"
+                                   "{\"matcher\":\"compact\",\"hooks\":[{\"type\":\"command\","
+                                   "\"command\":\"echo user-compact-hook\"}]}]}}\n");
 
     char *saved_path = save_test_env("PATH");
     char *saved_config = save_test_env("CLAUDE_CONFIG_DIR");
@@ -14766,8 +14768,11 @@ TEST(cli_claude_session_hook_preserves_user_entry) {
     yyjson_doc *installed_doc = installed ? yyjson_read(installed, strlen(installed), 0) : NULL;
     yyjson_val *installed_root = installed_doc ? yyjson_doc_get_root(installed_doc) : NULL;
     bool preserved =
-        installed && strstr(installed, "echo user-session-hook") &&
+        test_count_substring(installed, "echo user-session-hook") == 1U &&
+        test_count_substring(installed, "echo user-compact-hook") == 1U &&
         test_count_exec_hook(installed_root, "SessionStart", "startup",
+                             "/usr/local/bin/codebase-memory-mcp", "hook-augment") == 1U &&
+        test_count_exec_hook(installed_root, "SessionStart", "compact",
                              "/usr/local/bin/codebase-memory-mcp", "hook-augment") == 1U;
     yyjson_doc_free(installed_doc);
     free(installed);
