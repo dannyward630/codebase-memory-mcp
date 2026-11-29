@@ -55,6 +55,7 @@
 #define SVN_MAX_TAG_NAME 96
 #define SVN_TAG_BUFFER CBM_SZ_16K
 #define SVN_READ_CHUNK CBM_SZ_16K
+#define SVN_DIRECTORY_BATCH CBM_SZ_16K
 #define SVN_STACK_INITIAL 16
 
 typedef struct {
@@ -686,6 +687,9 @@ typedef struct {
     int root_fd;
 #endif
     unsigned char *buffer; /* SVN_READ_CHUNK bytes */
+#ifdef _WIN32
+    unsigned char *directory_batch;
+#endif
     uint64_t xor_value;
     uint64_t sum_value;
     uint64_t bytes_hashed;
@@ -1085,14 +1089,17 @@ static int walk_directory(svn_walk_t *walk, svn_work_stack_t *stack, const char 
     (void)closedir(listing);
 #else
     /* Enumerate the validated handle rather than opening the path again. */
-    union {
-        FILE_ID_BOTH_DIR_INFO align;
-        unsigned char bytes[CBM_SZ_16K];
-    } listing;
+    if (!walk->directory_batch) {
+        walk->directory_batch = cbm_alloc(SVN_MEM, SVN_DIRECTORY_BATCH);
+        if (!walk->directory_batch) {
+            node_close(&directory);
+            return -1;
+        }
+    }
     FILE_INFO_BY_HANDLE_CLASS info = FileIdBothDirectoryRestartInfo;
     while (result == 0) {
-        if (!GetFileInformationByHandleEx(directory.handle, info, listing.bytes,
-                                          (DWORD)sizeof(listing.bytes))) {
+        if (!GetFileInformationByHandleEx(directory.handle, info, walk->directory_batch,
+                                          SVN_DIRECTORY_BATCH)) {
             result = GetLastError() == ERROR_NO_MORE_FILES ? 0 : -1;
             break;
         }
@@ -1100,8 +1107,8 @@ static int walk_directory(svn_walk_t *walk, svn_work_stack_t *stack, const char 
         size_t offset = 0;
         const size_t header = offsetof(FILE_ID_BOTH_DIR_INFO, FileName);
         for (;;) {
-            size_t remaining = sizeof(listing.bytes) - offset;
-            const FILE_ID_BOTH_DIR_INFO *entry = (const void *)(listing.bytes + offset);
+            size_t remaining = SVN_DIRECTORY_BATCH - offset;
+            const FILE_ID_BOTH_DIR_INFO *entry = (const void *)(walk->directory_batch + offset);
             size_t bytes = entry->FileNameLength;
             if (!bytes || bytes > remaining - header || bytes % sizeof(wchar_t)) {
                 result = -1;
@@ -1223,6 +1230,7 @@ static int fingerprint_candidates(parser_t *parser, cbm_svn_observation_t *obser
         }
 #else
         result = walk.buffer ? walk_candidates(&walk, &parser->candidates) : -1;
+        cbm_free(SVN_MEM, walk.directory_batch);
 #endif
         cbm_free(SVN_MEM, walk.buffer);
     }
