@@ -4139,7 +4139,15 @@ elif [ -f "$REPO_ROOT/install.ps1" ] && command -v powershell.exe &>/dev/null; t
   # Every path is already in native Windows form. Disable MSYS argv rewriting
   # and invoke the script directly: powershell.exe -Command appends native argv
   # to the command text instead of reliably exposing it through $args.
-  if ! HOME="$WIN_HOME" TEMP="$WIN_HOME" TMP="$WIN_HOME" \
+  # The Windows PowerShell child needs its own built-in modules. A host
+  # launching MSYS from PowerShell 7 can otherwise supply incompatible modules.
+  WIN_PS_MODULE_PATH=$(MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -Command \
+    '[IO.Path]::Combine($PSHOME, "Modules")' | tr -d '\r\n')
+  if [ -z "$WIN_PS_MODULE_PATH" ]; then
+    echo "FAIL 13f: could not resolve the Windows PowerShell module directory"
+    exit 1
+  fi
+  if ! HOME="$WIN_HOME" TEMP="$WIN_HOME" TMP="$WIN_HOME" PSModulePath="$WIN_PS_MODULE_PATH" \
     CBM_DOWNLOAD_URL="$WIN_URL" CBM_ARCH="$DL_ARCH" MSYS2_ARG_CONV_EXCL='*' \
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File \
       "$WIN_SCRIPT" "--dir=$WIN_DIR" 2>&1; then
