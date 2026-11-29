@@ -16,9 +16,9 @@
 #          into DIR, verify the SHA-256, extract DIR/codebase-memory-mcp.
 #          Needs GH_TOKEN (read-only); $GH overrides the gh command.
 #        scripts/ci/test-impact-shadow.sh --binary PATH --out DIR [--base REV] [--depth N]
-#          Index this checkout into a throwaway cache (HOME, XDG dirs and
-#          CBM_CACHE_DIR under DIR/work, a private CBM_RUNTIME_DIR under /tmp:
-#          the daemon's socket path must fit sun_path), run
+#          Index this checkout with private HOME, XDG, cache and daemon
+#          directories for each run. Keep the runtime if daemon shutdown
+#          cannot be confirmed. Run
 #          detect_changes against REV (default HEAD^1, the base side of a PR
 #          merge commit) at depth N (default 15), and let
 #          scripts/test-impact/predict.py map it to suites with the lane
@@ -113,13 +113,12 @@ BINARY="$(cd "$(dirname "$BINARY")" && pwd)/$(basename "$BINARY")"
 PREDICT="$ROOT/scripts/test-impact/predict.py"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
-WORK="$OUT/work"
-rm -rf "$WORK"
-mkdir -p "$WORK/home/.config" "$WORK/home/.cache" "$WORK/cache"
-# <runtime>/cbm-daemon-<uid>/cbm-<key>.sock adds ~42 bytes to this path, and
-# sun_path holds 104 (macOS) / 108: a deep $OUT or $TMPDIR does not fit.
-RUNTIME=$(mktemp -d /tmp/cbm-rt.XXXXXX)
-trap 'rm -rf "$RUNTIME"' EXIT
+# shellcheck source=../test-runtime.sh
+source "$ROOT/scripts/test-runtime.sh"
+cbm_test_runtime_init
+trap 'cbm_test_runtime_cleanup "$BINARY"' EXIT
+WORK="$CBM_TEST_RUNTIME_ROOT/work"
+mkdir -p "$WORK/home/.config" "$WORK/home/.cache"
 
 BASE_SHA=$(git -C "$ROOT" rev-parse --verify "$BASE^{commit}")
 git -C "$ROOT" diff --name-only --no-renames "$BASE_SHA" HEAD >"$OUT/changed-files.txt"
@@ -129,8 +128,6 @@ bash "$ROOT/scripts/ci/select-lanes.sh" "$OUT/changed-files.txt" >"$OUT/selectio
 export HOME="$WORK/home"
 export XDG_CONFIG_HOME="$WORK/home/.config"
 export XDG_CACHE_HOME="$WORK/home/.cache"
-export CBM_CACHE_DIR="$WORK/cache"
-export CBM_RUNTIME_DIR="$RUNTIME"
 
 VERSION=$("$BINARY" --version 2>/dev/null | head -1 || true)
 DETECT_ARGS=()
@@ -152,8 +149,6 @@ json.dump({"project": project, "base_branch": sys.argv[2], "depth": int(sys.argv
 ' "$WORK/index.json" "$BASE_SHA" "$DEPTH" "$WORK/detect-args.json"
     "$BINARY" cli --quiet detect_changes --args-file "$WORK/detect-args.json" >"$WORK/detect.json"
     t2=$(date +%s)
-    # The CLI started a private daemon under $RUNTIME; stop it (best effort).
-    "$BINARY" daemon stop >/dev/null 2>&1 || true
     T_INDEX="$((t1 - t0))s"
     T_DETECT="$((t2 - t1))s"
     DETECT_ARGS=(--detect "$WORK/detect.json")

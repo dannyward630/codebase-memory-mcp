@@ -149,3 +149,81 @@ if failures:
     sys.exit(1)
 print("test-impact prediction contract OK (mapping, fallbacks, run-all triggers)")
 PY
+
+# Drive the shadow wrapper from a tiny checkout with a change that needs the
+# graph. A failed index must still clean up if shutdown is confirmed, and must
+# preserve its runtime and cache if the status cannot be established.
+SHADOW="$WORK/shadow"
+mkdir -p "$SHADOW/scripts/ci" "$SHADOW/scripts/test-impact" "$SHADOW/tests"
+cp "$ROOT/scripts/ci/"{test-impact-shadow,select-lanes}.sh "$SHADOW/scripts/ci/"
+cp "$ROOT/scripts/test-runtime.sh" "$SHADOW/scripts/"
+cp "$ROOT/scripts/ci/new-protected-temp-root.ps1" "$SHADOW/scripts/ci/"
+cp "$PREDICT" "$SHADOW/scripts/test-impact/"
+git -C "$SHADOW" init -q --template=
+git -C "$SHADOW" -c user.name=Fixture -c user.email=fixture@example.invalid \
+    -c commit.gpgsign=false commit -qm base --allow-empty
+echo '/* test fixture */' > "$SHADOW/tests/test_alpha.c"
+git -C "$SHADOW" add tests/test_alpha.c
+git -C "$SHADOW" -c user.name=Fixture -c user.email=fixture@example.invalid \
+    -c commit.gpgsign=false commit -qm change
+
+cat > "$WORK/shadow-probe" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+'--version ') echo 'probe 1'; exit 0 ;;
+'cli --quiet')
+    printf '%s\n' "$CBM_RUNTIME_DIR" "$CBM_CACHE_DIR" > "$SHADOW_PROBE_LOG"
+    touch "$CBM_RUNTIME_DIR/probe-endpoint"
+    exit 42
+    ;;
+'daemon status')
+    if [[ "$SHADOW_PROBE_STATE" == muted ]]; then
+        echo 'daemon: not responding (endpoint held by pid 123)'
+    else
+        echo 'daemon: not running'
+    fi
+    exit 1
+    ;;
+esac
+exit 2
+EOF
+chmod +x "$WORK/shadow-probe"
+
+for state in muted stopped; do
+    rc=0
+    SHADOW_PROBE_LOG="$WORK/shadow-$state.log" SHADOW_PROBE_STATE="$state" \
+        bash "$SHADOW/scripts/ci/test-impact-shadow.sh" --binary "$WORK/shadow-probe" \
+        --out "$WORK/shadow-out" > "$WORK/shadow-$state.out" 2>&1 || rc=$?
+    if [[ "$rc" != 42 || ! -s "$WORK/shadow-$state.log" ]]; then
+        cat "$WORK/shadow-$state.out" >&2
+        echo "FAIL: shadow wrapper did not propagate the fixture index failure ($rc)" >&2
+        exit 1
+    fi
+    { read -r runtime; read -r cache; } < "$WORK/shadow-$state.log"
+    if command -v cygpath >/dev/null 2>&1; then
+        runtime=$(cygpath -u "$runtime")
+        cache=$(cygpath -u "$cache")
+    fi
+    if [[ "$state" == muted ]]; then
+        if [[ ! -d "$runtime" || ! -d "$cache" ]]; then
+            echo "FAIL: shadow wrapper discarded an unverifiable daemon's runtime or cache" >&2
+            exit 1
+        fi
+        # Remove only the confirmed fixture root; no daemon was started.
+        private_root=$(cd "$runtime/.." && pwd -P)
+        case "${private_root##*/}" in
+            cbmrt.?*|cbmrt-?*) ;;
+            *) echo "FAIL: unexpected fixture runtime: $runtime" >&2; exit 1 ;;
+        esac
+        if [[ "$runtime" != "$private_root/runtime" || "$cache" != "$private_root/cache" ||
+              ! -f "$runtime/probe-endpoint" ]]; then
+            echo "FAIL: unexpected fixture paths: $runtime and $cache" >&2
+            exit 1
+        fi
+        rm -rf -- "$private_root"
+    elif [[ -e "$runtime" || -e "$cache" ]]; then
+        echo "FAIL: shadow wrapper left runtime or cache after confirmed shutdown" >&2
+        exit 1
+    fi
+done
+echo 'PASS: shadow wrapper isolates its product state and requires confirmed shutdown for cleanup'
