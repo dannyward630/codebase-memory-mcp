@@ -2,6 +2,7 @@
 #include "cli/activation_transaction.h"
 #include "foundation/log.h"
 #include "foundation/macos_acl.h"
+#include "foundation/mem_core.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -72,6 +73,9 @@ struct cbm_activation_transaction {
     bool backup_exists;
     bool backup_contains_target;
     bool deferred_cleanup;
+#ifdef _WIN32
+    bool self_removal;
+#endif
     activation_file_identity_t target_identity;
     activation_file_identity_t directory_identity;
     activation_file_identity_t staged_identity;
@@ -1553,7 +1557,13 @@ typedef enum {
     ACTIVATION_UNLINK_OK = 0,
     ACTIVATION_UNLINK_DEFERRED = 1,
     ACTIVATION_UNLINK_ERROR = 2,
+    ACTIVATION_UNLINK_DEFERRED_AFTER_EXIT = 3,
 } activation_unlink_status_t;
+
+#ifdef _WIN32
+static bool activation_windows_defer_self_removal(const cbm_activation_transaction_t *transaction,
+                                                  const wchar_t *path);
+#endif
 
 static activation_unlink_status_t activation_unlink_expected(
     const cbm_activation_transaction_t *transaction, const char *path, const char *name,
@@ -1575,12 +1585,18 @@ static activation_unlink_status_t activation_unlink_expected(
         return ACTIVATION_UNLINK_OK;
     }
     DWORD error = GetLastError();
-    bool deferred = allow_windows_deferred &&
-                    (error == ERROR_ACCESS_DENIED || error == ERROR_SHARING_VIOLATION ||
-                     error == ERROR_LOCK_VIOLATION) &&
-                    MoveFileExW(wide, NULL, MOVEFILE_DELAY_UNTIL_REBOOT) != 0;
+    activation_unlink_status_t result = ACTIVATION_UNLINK_ERROR;
+    if (allow_windows_deferred &&
+        (error == ERROR_ACCESS_DENIED || error == ERROR_SHARING_VIOLATION ||
+         error == ERROR_LOCK_VIOLATION)) {
+        if (transaction->self_removal && activation_windows_defer_self_removal(transaction, wide)) {
+            result = ACTIVATION_UNLINK_DEFERRED_AFTER_EXIT;
+        } else if (MoveFileExW(wide, NULL, MOVEFILE_DELAY_UNTIL_REBOOT)) {
+            result = ACTIVATION_UNLINK_DEFERRED;
+        }
+    }
     free(wide);
-    return deferred ? ACTIVATION_UNLINK_DEFERRED : ACTIVATION_UNLINK_ERROR;
+    return result;
 #else
     (void)allow_windows_deferred;
     int result;
@@ -1590,6 +1606,138 @@ static activation_unlink_status_t activation_unlink_expected(
     return result == 0 || errno == ENOENT ? ACTIVATION_UNLINK_OK : ACTIVATION_UNLINK_ERROR;
 #endif
 }
+
+#ifdef _WIN32
+static bool activation_windows_target_is_running_image(
+    const cbm_activation_transaction_t *transaction) {
+    const DWORD capacity = 32768U;
+    wchar_t *path = cbm_alloc(CBM_MEM_CLASS_OTHER, capacity * sizeof(*path));
+    if (!path) {
+        return false;
+    }
+    DWORD length = GetModuleFileNameW(NULL, path, capacity);
+    HANDLE image = length && length < capacity
+                       ? CreateFileW(path, FILE_READ_ATTRIBUTES,
+                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                     OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL)
+                       : INVALID_HANDLE_VALUE;
+    cbm_free(CBM_MEM_CLASS_OTHER, path);
+    activation_file_identity_t identity;
+    bool matches = activation_windows_identity(image, &identity, true) &&
+                   activation_identity_equal(&identity, &transaction->target_identity);
+    if (image != INVALID_HANDLE_VALUE) {
+        (void)CloseHandle(image);
+    }
+    return matches;
+}
+
+/* The helper receives only handles, never a path it could reopen after exit.
+ * Its three
+ * capabilities are a delete handle, a process wait and a ready event. */
+static bool activation_windows_start_exit_cleanup(HANDLE backup) {
+    static const wchar_t suffix[] = L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+    static const wchar_t command_format[] =
+        L"powershell.exe -NoProfile -NonInteractive -Command \""
+        L"$ErrorActionPreference='Stop'; Add-Type -TypeDefinition @'\n"
+        L"using System; using System.Runtime.InteropServices;\n"
+        L"public static class CbmUninstallCleanup {\n"
+        L" [DllImport(\\\"kernel32.dll\\\", ExactSpelling=true)] "
+        L"static extern uint WaitForSingleObject(IntPtr handle, uint timeout);\n"
+        L" [DllImport(\\\"kernel32.dll\\\", ExactSpelling=true)] "
+        L"static extern bool SetEvent(IntPtr handle);\n"
+        L" [DllImport(\\\"kernel32.dll\\\", ExactSpelling=true)] "
+        L"static extern bool SetFileInformationByHandle(IntPtr file, int kind, "
+        L"ref byte deleteFile, uint size);\n"
+        L" public static int Run(IntPtr file, IntPtr process, IntPtr ready) {\n"
+        L"  if (WaitForSingleObject(process, 0) != 258 || !SetEvent(ready) || "
+        L"WaitForSingleObject(process, 120000) != 0) return 1;\n"
+        L"  byte remove = 1;\n"
+        L"  return SetFileInformationByHandle(file, 4, ref remove, 1) ? 0 : 2;\n"
+        L" }\n"
+        L"}\n"
+        L"'@\n"
+        L"exit [CbmUninstallCleanup]::Run([IntPtr]::new(%llu),[IntPtr]::new(%llu),"
+        L"[IntPtr]::new(%llu))\"";
+    wchar_t system_directory[MAX_PATH];
+    wchar_t executable[MAX_PATH];
+    UINT directory_length = GetSystemDirectoryW(system_directory, MAX_PATH);
+    if (!directory_length || directory_length + sizeof(suffix) / sizeof(*suffix) > MAX_PATH) {
+        return false;
+    }
+    wmemcpy(executable, system_directory, directory_length);
+    wcscpy(executable + directory_length, suffix);
+
+    SECURITY_ATTRIBUTES inheritable = {.nLength = sizeof(inheritable), .bInheritHandle = TRUE};
+    HANDLE self = GetCurrentProcess();
+    HANDLE handles[3] = {NULL, NULL, CreateEventW(&inheritable, TRUE, FALSE, NULL)};
+    STARTUPINFOEXW startup = {.StartupInfo.cb = sizeof(startup)};
+    PROCESS_INFORMATION helper = {0};
+    SIZE_T attribute_bytes = 0;
+    (void)InitializeProcThreadAttributeList(NULL, 1, 0, &attribute_bytes);
+    startup.lpAttributeList = cbm_alloc(CBM_MEM_CLASS_OTHER, attribute_bytes);
+    bool initialized =
+        startup.lpAttributeList &&
+        InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &attribute_bytes);
+    bool ready = false;
+    if (initialized && handles[2] &&
+        DuplicateHandle(self, backup, self, &handles[0], DELETE, TRUE, 0) &&
+        DuplicateHandle(self, self, self, &handles[1], SYNCHRONIZE, TRUE, 0) &&
+        UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                  handles, sizeof(handles), NULL, NULL)) {
+        wchar_t command[2048];
+        int length = swprintf(command, sizeof(command) / sizeof(*command), command_format,
+                              (unsigned long long)(uintptr_t)handles[0],
+                              (unsigned long long)(uintptr_t)handles[1],
+                              (unsigned long long)(uintptr_t)handles[2]);
+        if (length > 0 && (size_t)length < sizeof(command) / sizeof(*command) &&
+            CreateProcessW(executable, command, NULL, NULL, TRUE,
+                           EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, NULL, system_directory,
+                           &startup.StartupInfo, &helper)) {
+            (void)CloseHandle(handles[0]);
+            (void)CloseHandle(handles[1]);
+            handles[0] = handles[1] = NULL;
+            (void)SetHandleInformation(handles[2], HANDLE_FLAG_INHERIT, 0);
+            HANDLE events[] = {handles[2], helper.hProcess};
+            ready = WaitForMultipleObjects(2, events, FALSE, 8000U) == WAIT_OBJECT_0;
+            if (!ready) {
+                (void)TerminateProcess(helper.hProcess, 1);
+                (void)WaitForSingleObject(helper.hProcess, 1000U);
+            }
+            (void)CloseHandle(helper.hThread);
+            (void)CloseHandle(helper.hProcess);
+        }
+    }
+    if (initialized) {
+        DeleteProcThreadAttributeList(startup.lpAttributeList);
+    }
+    cbm_free(CBM_MEM_CLASS_OTHER, startup.lpAttributeList);
+    for (size_t i = 0; i < sizeof(handles) / sizeof(*handles); i++) {
+        if (handles[i]) {
+            (void)CloseHandle(handles[i]);
+        }
+    }
+    return ready;
+}
+
+static bool activation_windows_defer_self_removal(const cbm_activation_transaction_t *transaction,
+                                                  const wchar_t *path) {
+    HANDLE backup = CreateFileW(path, DELETE | FILE_READ_ATTRIBUTES | READ_CONTROL,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (backup == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    activation_file_identity_t identity;
+    bool deferred = activation_windows_identity(backup, &identity, true) &&
+                    activation_identity_equal(&identity, &transaction->backup_identity) &&
+                    activation_windows_owner_is_current(backup) &&
+                    activation_windows_acl_secure(backup) &&
+                    activation_directory_still_valid(transaction) &&
+                    activation_windows_start_exit_cleanup(backup);
+    (void)CloseHandle(backup);
+    return deferred;
+}
+#endif
 
 static void activation_transaction_destroy(cbm_activation_transaction_t *transaction) {
     if (!transaction) {
@@ -1955,7 +2103,15 @@ cbm_activation_transaction_status_t cbm_activation_transaction_stage_removal(
     if (!target_path || !transaction_out) {
         return CBM_ACTIVATION_TRANSACTION_INVALID_ARGUMENT;
     }
-    return activation_transaction_prepare(target_path, ACTIVATION_REMOVE, transaction_out);
+    cbm_activation_transaction_status_t status =
+        activation_transaction_prepare(target_path, ACTIVATION_REMOVE, transaction_out);
+#ifdef _WIN32
+    if (status == CBM_ACTIVATION_TRANSACTION_OK && (*transaction_out)->target_existed) {
+        (*transaction_out)->self_removal =
+            activation_windows_target_is_running_image(*transaction_out);
+    }
+#endif
+    return status;
 }
 
 #ifdef _WIN32
@@ -2496,10 +2652,13 @@ cbm_activation_transaction_status_t cbm_activation_transaction_finalize(
         if (removed == ACTIVATION_UNLINK_ERROR) {
             return CBM_ACTIVATION_TRANSACTION_IO;
         }
-        if (removed == ACTIVATION_UNLINK_DEFERRED) {
+        if (removed == ACTIVATION_UNLINK_DEFERRED ||
+            removed == ACTIVATION_UNLINK_DEFERRED_AFTER_EXIT) {
             transaction->deferred_cleanup = true;
             transaction->state = ACTIVATION_FINALIZED_DEFERRED;
-            return CBM_ACTIVATION_TRANSACTION_DEFERRED;
+            return removed == ACTIVATION_UNLINK_DEFERRED_AFTER_EXIT
+                       ? CBM_ACTIVATION_TRANSACTION_DEFERRED_AFTER_EXIT
+                       : CBM_ACTIVATION_TRANSACTION_DEFERRED;
         }
         transaction->backup_exists = false;
         transaction->backup_contains_target = false;
@@ -2561,6 +2720,8 @@ const char *cbm_activation_transaction_status_message(cbm_activation_transaction
         return "activation transaction completed";
     case CBM_ACTIVATION_TRANSACTION_DEFERRED:
         return "activation completed; old executable cleanup was deferred";
+    case CBM_ACTIVATION_TRANSACTION_DEFERRED_AFTER_EXIT:
+        return "activation completed; old executable cleanup was handed off until process exit";
     case CBM_ACTIVATION_TRANSACTION_INVALID_ARGUMENT:
         return "invalid activation transaction argument";
     case CBM_ACTIVATION_TRANSACTION_NO_MEMORY:

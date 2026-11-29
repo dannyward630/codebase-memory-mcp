@@ -3865,7 +3865,20 @@ if [ -n "${SMOKE_DOWNLOAD_URL:-}" ]; then
     echo "FAIL 14e: binary still exists after uninstall"
     exit 1
   fi
-  echo "OK 14e: binary removed by uninstall"
+  if [[ "$BINARY" == *.exe ]]; then
+    # The helper can delete the mapped backup only after uninstall exits.
+    for _ in $(seq 1 100); do
+      if ! compgen -G "$UPDATE_HOME/.local/bin/.cbm-backup-*" >/dev/null; then
+        break
+      fi
+      sleep 0.1
+    done
+    if compgen -G "$UPDATE_HOME/.local/bin/.cbm-backup-*" >/dev/null; then
+      echo "FAIL 14e: uninstall left an executable backup"
+      exit 1
+    fi
+  fi
+  echo "OK 14e: binary and backup removed by uninstall"
 
   # 14f: Verify agent config cleaned
   if cat "$UPDATE_HOME/.claude.json" 2>/dev/null | python3 -c "

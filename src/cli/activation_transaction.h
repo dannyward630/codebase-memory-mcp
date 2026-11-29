@@ -19,6 +19,7 @@ typedef enum {
      * executable image is still mapped) but safely registered it for deletion
      * at reboot.  The committed activation remains valid. */
     CBM_ACTIVATION_TRANSACTION_DEFERRED = 1,
+    CBM_ACTIVATION_TRANSACTION_DEFERRED_AFTER_EXIT = 2,
     CBM_ACTIVATION_TRANSACTION_INVALID_ARGUMENT = -1,
     CBM_ACTIVATION_TRANSACTION_NO_MEMORY = -2,
     CBM_ACTIVATION_TRANSACTION_IO = -3,
@@ -75,8 +76,9 @@ cbm_activation_transaction_status_t cbm_activation_transaction_rollback(
     cbm_activation_transaction_t *transaction);
 
 /* Accept the committed state and delete the retained backup.  On Windows,
- * DEFERRED means deletion was safely registered for reboot; deferred_path
- * remains available for logging until close(). */
+ * DEFERRED schedules cleanup at reboot. DEFERRED_AFTER_EXIT hands off cleanup
+ * to a helper that
+ * waits for this process to exit. deferred_path remains available for logging until close(). */
 cbm_activation_transaction_status_t cbm_activation_transaction_finalize(
     cbm_activation_transaction_t *transaction);
 

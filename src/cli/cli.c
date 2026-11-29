@@ -1492,17 +1492,20 @@ static int cli_activation_transaction_finalize_close(
     }
     cbm_activation_transaction_status_t status =
         cbm_activation_transaction_finalize(*transaction_io);
-    if (status != CBM_ACTIVATION_TRANSACTION_OK && status != CBM_ACTIVATION_TRANSACTION_DEFERRED) {
+    if (status != CBM_ACTIVATION_TRANSACTION_OK && status != CBM_ACTIVATION_TRANSACTION_DEFERRED &&
+        status != CBM_ACTIVATION_TRANSACTION_DEFERRED_AFTER_EXIT) {
         (void)cli_activation_transaction_abort(transaction_io);
         return CLI_ERR;
     }
-    if (status == CBM_ACTIVATION_TRANSACTION_DEFERRED) {
+    if (status == CBM_ACTIVATION_TRANSACTION_DEFERRED ||
+        status == CBM_ACTIVATION_TRANSACTION_DEFERRED_AFTER_EXIT) {
         const char *deferred = cbm_activation_transaction_deferred_path(*transaction_io);
+        const char *when = status == CBM_ACTIVATION_TRANSACTION_DEFERRED_AFTER_EXIT
+                               ? "this process exits"
+                               : "reboot";
         cbm_log_warn("cli.activation_backup_cleanup_deferred", "path",
-                     deferred ? deferred : "unknown");
-        (void)fprintf(stderr,
-                      "warning: old executable cleanup was deferred until "
-                      "reboot: %s\n",
+                     deferred ? deferred : "unknown", "until", when);
+        (void)fprintf(stderr, "warning: old executable cleanup was deferred until %s: %s\n", when,
                       deferred ? deferred : "unknown path");
     }
     return cli_activation_transaction_abort(transaction_io);
@@ -1515,20 +1518,23 @@ static void cli_activation_transaction_finalize_committed_or_fail_stop(
     }
     cbm_activation_transaction_status_t status =
         cbm_activation_transaction_finalize(*transaction_io);
-    if (status != CBM_ACTIVATION_TRANSACTION_OK && status != CBM_ACTIVATION_TRANSACTION_DEFERRED) {
+    if (status != CBM_ACTIVATION_TRANSACTION_OK && status != CBM_ACTIVATION_TRANSACTION_DEFERRED &&
+        status != CBM_ACTIVATION_TRANSACTION_DEFERRED_AFTER_EXIT) {
         /* The committed executable is already the only state consistent with
          * any configuration writes that preceded this call. Never roll it
          * back after finalize itself reports an uncertain cleanup state. */
         cli_activation_cleanup_fail_stop(NULL,
                                          component ? component : "activation_transaction_finalize");
     }
-    if (status == CBM_ACTIVATION_TRANSACTION_DEFERRED) {
+    if (status == CBM_ACTIVATION_TRANSACTION_DEFERRED ||
+        status == CBM_ACTIVATION_TRANSACTION_DEFERRED_AFTER_EXIT) {
         const char *deferred = cbm_activation_transaction_deferred_path(*transaction_io);
+        const char *when = status == CBM_ACTIVATION_TRANSACTION_DEFERRED_AFTER_EXIT
+                               ? "this process exits"
+                               : "reboot";
         cbm_log_warn("cli.activation_backup_cleanup_deferred", "path",
-                     deferred ? deferred : "unknown");
-        (void)fprintf(stderr,
-                      "warning: old executable cleanup was deferred until "
-                      "reboot: %s\n",
+                     deferred ? deferred : "unknown", "until", when);
+        (void)fprintf(stderr, "warning: old executable cleanup was deferred until %s: %s\n", when,
                       deferred ? deferred : "unknown path");
     }
     cli_activation_transaction_abort_or_fail_stop(transaction_io, component);
