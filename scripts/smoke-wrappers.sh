@@ -45,14 +45,15 @@ missing() { # wrapper, what
     fi
 }
 
-# A fresh HOME, cache and profile per wrapper: nothing a wrapper writes leaks
-# into the next one, and a binary cached by an earlier run cannot stand in.
+# Build, install and run each wrapper in the same disposable profile.
 isolated() { # wrapper dir, command...
     local dir="$1"
     shift
-    mkdir -p "$dir/home" "$dir/cache" "$dir/localappdata"
+    mkdir -p "$dir/home" "$dir/cache" "$dir/config" "$dir/appdata" "$dir/localappdata" "$dir/temp"
     HOME="$dir/home" USERPROFILE="$dir/home" XDG_CACHE_HOME="$dir/cache" \
-        LOCALAPPDATA="$dir/localappdata" CBM_CACHE_DIR="$dir/cbm-cache" \
+        XDG_CONFIG_HOME="$dir/config" APPDATA="$dir/appdata" LOCALAPPDATA="$dir/localappdata" \
+        TMPDIR="$dir/temp" TMP="$dir/temp" TEMP="$dir/temp" \
+        CBM_RUNTIME_DIR="$dir/runtime" CBM_CACHE_DIR="$dir/cbm-cache" \
         CBM_DOWNLOAD_URL="$URL" "$@"
 }
 
@@ -74,19 +75,21 @@ smoke_npm() {
         return
     fi
     local dir="$WORK/npm" tgz="" line modules rc=0
+    local npm_paths=(--cache "$dir/cache/npm" --logs-dir "$dir/cache/npm/logs")
     mkdir -p "$dir/prefix"
-    (cd "$ROOT/pkg/npm" && npm pack --silent --pack-destination "$dir") >"$dir/pack.out"
+    (cd "$ROOT/pkg/npm" && isolated "$dir" npm pack "${npm_paths[@]}" \
+        --silent --pack-destination "$dir") >"$dir/pack.out"
     while IFS= read -r line; do [ -n "$line" ] && tgz="$line"; done <"$dir/pack.out"
     # A global install from the packed tarball runs postinstall (install.js)
     # exactly as `npm i -g codebase-memory-mcp` does.
-    isolated "$dir" npm install --global --prefix "$dir/prefix" --cache "$dir/cache/npm" \
+    isolated "$dir" npm install "${npm_paths[@]}" --global --prefix "$dir/prefix" \
         --foreground-scripts --no-audit --no-fund "$dir/$tgz" >"$dir/install.log" 2>&1 || rc=$?
     if [ "$rc" -ne 0 ]; then
         ran npm "$dir/install.log" "$rc"
         return
     fi
     local modules
-    npm root --global --prefix "$dir/prefix" >"$dir/root.out"
+    isolated "$dir" npm root "${npm_paths[@]}" --global --prefix "$dir/prefix" >"$dir/root.out"
     IFS= read -r modules <"$dir/root.out"
     isolated "$dir" node "$modules/codebase-memory-mcp/bin.js" --version >"$dir/run.log" 2>&1 ||
         rc=$?
@@ -104,19 +107,28 @@ smoke_pypi() {
         missing pypi "python3"
         return
     fi
-    local dir="$WORK/pypi" rc=0
-    mkdir -p "$dir"
-    "$py" -m venv "$dir/venv"
+    local dir="$WORK/pypi" rc=0 pip_null
+    # A local pip build runs its backend in the source directory. Stage the
+    # package inputs so any build residue is removed with the virtualenv.
+    mkdir -p "$dir/source"
+    cp "$ROOT/pkg/pypi/pyproject.toml" "$ROOT/pkg/pypi/README.md" "$dir/source/"
+    cp -R "$ROOT/pkg/pypi/src" "$dir/source/"
+    isolated "$dir" "$py" -I -m venv "$dir/venv"
     local vpy="$dir/venv/bin/python"
     [ -x "$vpy" ] || vpy="$dir/venv/Scripts/python.exe"
-    "$vpy" -m pip install --quiet --disable-pip-version-check "$ROOT/pkg/pypi" \
+    pip_null=$(isolated "$dir" "$vpy" -I -c 'import os; print(os.devnull)')
+    isolated "$dir" env -u PIP_TARGET -u PIP_PREFIX -u PIP_ROOT -u PIP_USER \
+        -u PIP_PYTHON -u PIP_LOG -u PIP_BUILD_TRACKER \
+        PIP_CONFIG_FILE="${pip_null%$'\r'}" PIP_CACHE_DIR="$dir/cache/pip" \
+        "$vpy" -I -m pip install --require-virtualenv \
+        --quiet --disable-pip-version-check "$dir/source" \
         >"$dir/install.log" 2>&1 || rc=$?
     if [ "$rc" -ne 0 ]; then
         ran pypi "$dir/install.log" "$rc"
         return
     fi
     # The console script's entry point; the first run downloads the binary.
-    isolated "$dir" "$vpy" -c \
+    isolated "$dir" "$vpy" -I -c \
         'import sys, codebase_memory_mcp; sys.argv = ["codebase-memory-mcp", "--version"]; codebase_memory_mcp.main()' \
         >"$dir/run.log" 2>&1 || rc=$?
     ran pypi "$dir/run.log" "$rc"
@@ -132,9 +144,9 @@ smoke_go() {
     # All Go state stays under $WORK: a toolchain that GOTOOLCHAIN=auto downloads
     # lands read-only in the module cache, which must not end up in the caller's
     # HOME (the smoke harness could not delete its profile afterwards).
-    (cd "$ROOT/pkg/go" && GOTOOLCHAIN="${GOTOOLCHAIN:-auto}" \
+    (cd "$ROOT/pkg/go" && isolated "$dir" env GOENV=off GOWORK=off GOTOOLCHAIN="${GOTOOLCHAIN:-auto}" \
         GOPATH="$dir/gopath" GOMODCACHE="$dir/gomodcache" GOCACHE="$dir/gocache" \
-        go build -o "$dir/codebase-memory-mcp$EXE" ./cmd/codebase-memory-mcp) \
+        go build -mod=readonly -o "$dir/codebase-memory-mcp$EXE" ./cmd/codebase-memory-mcp) \
         >"$dir/install.log" 2>&1 || rc=$?
     if [ "$rc" -ne 0 ]; then
         ran go "$dir/install.log" "$rc"
