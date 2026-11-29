@@ -1632,8 +1632,9 @@ printf '{\n  // Personal Pochi setting\n  "keep": "pochi"\n}\n' > "$POCHI_MCP"
 echo '# Personal Pochi guidance' > "$POCHI_INSTRUCTIONS"
 echo '# Personal Rovo guidance' > "$ROVO_INSTRUCTIONS"
 
-# Run install — override platform config dirs so cbm_app_config_dir() and
-# cbm_app_local_dir() resolve to FAKE_HOME paths on all platforms.
+# Limit PATH-based agent discovery to the fixture. The harness keeps the host
+# PATH for its own tools, but the product uses the CLI stubs above.
+# Redirect platform config dirs into FAKE_HOME as well.
 PHASE8_INSTALL_RC=0
 PHASE8_INSTALL_LOG=$(smoke_mktemp_file)
 HOME="$FAKE_HOME" \
@@ -1643,7 +1644,7 @@ HOME="$FAKE_HOME" \
   LOCALAPPDATA="$FAKE_HOME/AppData/Local" \
   KIMI_CODE_HOME="$CUSTOM_KIMI_HOME" \
   CBM_ROO_CONFIG_PATH="$ROO_CFG" \
-  PATH="$FAKE_HOME/.local/bin:$PATH" \
+  PATH="$FAKE_HOME/.local/bin" \
   "$BINARY" install -y > "$PHASE8_INSTALL_LOG" 2>&1 || PHASE8_INSTALL_RC=$?
 cat "$PHASE8_INSTALL_LOG"
 if [[ "$BINARY" == *.exe ]]; then
@@ -3099,7 +3100,7 @@ HOME="$FAKE_HOME" \
   LOCALAPPDATA="$FAKE_HOME/AppData/Local" \
   KIMI_CODE_HOME="$CUSTOM_KIMI_HOME" \
   CBM_ROO_CONFIG_PATH="$ROO_CFG" \
-  PATH="$FAKE_HOME/.local/bin:$PATH" \
+  PATH="$FAKE_HOME/.local/bin" \
   "$UNINSTALL_BINARY" uninstall -y -n 2>&1 || true
 
 # 9a-b: Claude Code MCP removed but existing keys preserved
