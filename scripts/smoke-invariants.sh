@@ -84,18 +84,25 @@ native_path() {
     fi
 }
 
-# Per-run scratch root; everything created lives under here for clean teardown.
-SCRATCH="$(mktemp -d 2>/dev/null || mktemp -d -t cbmsmoke)"
+# CLI invocations and the stdio frontend can share an account daemon. Give
+# this run its own rendezvous and cache before starting any product process.
+# shellcheck source=test-runtime.sh
+source "$(dirname "${BASH_SOURCE[0]}")/test-runtime.sh" || exit 1
+cbm_test_runtime_init || exit 1
+
 cleanup() {
-    # Best-effort: kill any lingering server, close fds, remove scratch.
+    # Reap a leftover frontend before checking and retiring its daemon.
+    { exec 3>&- 4<&-; } 2>/dev/null || true
     if [ -n "${SERVER_PID:-}" ]; then
-        kill "$SERVER_PID" 2>/dev/null || true
+        kill -KILL "$SERVER_PID" 2>/dev/null || true
+        wait "$SERVER_PID" 2>/dev/null || true
     fi
-    exec 3>&- 2>/dev/null || true
-    exec 4<&- 2>/dev/null || true
+    cbm_test_runtime_cleanup "$BINARY"
     [ -n "${SCRATCH:-}" ] && rm -rf "$SCRATCH" 2>/dev/null || true
 }
 trap cleanup EXIT
+
+SCRATCH="$(mktemp -d 2>/dev/null || mktemp -d -t cbmsmoke)" || exit 1
 
 # ── Bounded command runner ────────────────────────────────────────────────
 # Run a command with a wall-clock bound WITHOUT `sleep` loops. Prefers the
@@ -474,8 +481,7 @@ mcp_mark_wedged() {
         kill -9 "$SERVER_PID" 2>/dev/null || true
         wait "$SERVER_PID" 2>/dev/null || true
     fi
-    exec 3>&- 2>/dev/null || true
-    exec 4<&- 2>/dev/null || true
+    { exec 3>&- 4<&-; } 2>/dev/null || true
     SERVER_PID=""
 }
 
