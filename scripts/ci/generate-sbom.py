@@ -8,7 +8,8 @@ workflow run-blocks.
 
 Usage: scripts/ci/generate-sbom.py <version>   (e.g. v0.9.1)
 
-Keep versionInfo entries in sync with the vendored trees; the authoritative
+SQLite's version comes from the vendored amalgamation. Keep the remaining
+versionInfo entries in sync with the vendored trees. The authoritative
 per-grammar license list is internal/cbm/vendored/grammars/MANIFEST.md.
 """
 from __future__ import annotations
@@ -17,11 +18,35 @@ import datetime
 import glob
 import json
 import os
+import re
 import sys
+from pathlib import Path
 
 if len(sys.argv) != 2 or sys.argv[1] in {"-h", "--help"}:
     print(__doc__.strip(), file=sys.stderr)
     sys.exit(0 if len(sys.argv) == 2 else 2)
+
+def read_sqlite_version(sqlite_source: Path) -> str:
+    try:
+        definitions = re.findall(
+            rb'^#define[ \t]+SQLITE_VERSION[ \t]+"([0-9]+\.[0-9]+\.[0-9]+)"[ \t]*\r?$',
+            sqlite_source.read_bytes(),
+            re.MULTILINE,
+        )
+    except OSError as error:
+        sys.exit(f"Cannot read SQLite version from {sqlite_source}: {error}")
+    if len(definitions) != 1:
+        sys.exit(f"Expected one SQLITE_VERSION definition in {sqlite_source}")
+    return definitions[0].decode("ascii")
+
+
+sqlite_version = read_sqlite_version(Path("vendored/sqlite3/sqlite3.c"))
+sqlite_header_version = read_sqlite_version(Path("vendored/sqlite3/sqlite3.h"))
+if sqlite_version != sqlite_header_version:
+    sys.exit(
+        f"Vendored SQLite version mismatch: sqlite3.c is {sqlite_version}, "
+        f"but sqlite3.h is {sqlite_header_version}"
+    )
 
 version = sys.argv[1]
 n_grammars = len(
@@ -38,7 +63,7 @@ sbom = {
         "creators": ["Tool: codebase-memory-mcp-release-pipeline"],
     },
     "packages": [
-        {"SPDXID": "SPDXRef-Package-sqlite3", "name": "sqlite3", "versionInfo": "3.51.3", "licenseDeclared": "blessing", "downloadLocation": "https://sqlite.org", "filesAnalyzed": False},
+        {"SPDXID": "SPDXRef-Package-sqlite3", "name": "sqlite3", "versionInfo": sqlite_version, "licenseDeclared": "blessing", "downloadLocation": "https://sqlite.org", "filesAnalyzed": False},
         {"SPDXID": "SPDXRef-Package-yyjson", "name": "yyjson", "versionInfo": "0.12.0", "licenseDeclared": "MIT", "downloadLocation": "https://github.com/ibireme/yyjson", "filesAnalyzed": False},
         {"SPDXID": "SPDXRef-Package-mimalloc", "name": "mimalloc", "versionInfo": "3.5.3", "licenseDeclared": "MIT", "downloadLocation": "https://github.com/microsoft/mimalloc", "filesAnalyzed": False},
         {"SPDXID": "SPDXRef-Package-xxhash", "name": "xxhash", "versionInfo": "0.8.3", "licenseDeclared": "BSD-2-Clause", "downloadLocation": "https://github.com/Cyan4973/xxHash", "filesAnalyzed": False},
