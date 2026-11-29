@@ -80,6 +80,13 @@ esac
 # skip an npm build on every product PR, so it must not assert UI presence.
 REQUIRE_UI="${SMOKE_REQUIRE_UI:-0}"
 
+# Setup can create the fixture with zip even when extraction is unavailable.
+# Catch the missing tool before starting the long smoke run.
+if ! command -v unzip >/dev/null 2>&1; then
+    echo "vm-smoke: unzip is required to extract the Windows release fixture. Install it in the MSYS2 shell and retry." >&2
+    exit 2
+fi
+
 PROFILE_ROOT="$(cygpath -u "$USERPROFILE")"
 SMOKE_DIR="$(mktemp -d "$PROFILE_ROOT/cbm-vm-smoke.XXXXXX")"
 FIXTURE_DIR="$SMOKE_DIR/artifacts"
