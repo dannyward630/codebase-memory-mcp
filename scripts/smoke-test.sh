@@ -4199,10 +4199,17 @@ fi
 # a skip that cannot fail is not a gate, but neither is asserting a property the
 # lane deliberately does not produce.
 SMOKE_REQUIRE_UI="${SMOKE_REQUIRE_UI:-0}"
+smoke_stop_ui() {
+  # Waiting on the server PID waits on the whole Bash pipeline. Stop the
+  # stdin holder as well so a successful probe does not wait out its timer.
+  kill "$UI_PID" "$UI_STDIN_PID" 2>/dev/null || true
+  wait "$UI_PID" 2>/dev/null || true
+}
+
 smoke_ui_missing() {
   if [ "$SMOKE_REQUIRE_UI" = "1" ]; then
     echo "FAIL $1: SMOKE_REQUIRE_UI=1 but this binary serves no embedded UI assets"
-    kill "$UI_PID" 2>/dev/null || true
+    smoke_stop_ui
     exit 1
   fi
   echo "SKIP $1: $2"
@@ -4225,6 +4232,7 @@ UI_PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0
 # same reason. Equals-form flags match that guard's proven invocation.
 sleep 300 | "$BINARY" --ui=true --port="$UI_PORT" > /dev/null 2>&1 &
 UI_PID=$!
+UI_STDIN_PID=$(jobs -p %+)
 # Readiness poll instead of a fixed sleep: SKIP is legitimate ONLY when the
 # process exited (the documented no-embedded-assets case); a slow start on a
 # loaded runner must not masquerade as it. The UI binds ~6s after launch even
@@ -4246,7 +4254,7 @@ if [ "$UI_READY" -eq 1 ] || kill -0 "$UI_PID" 2>/dev/null; then
     smoke_ui_missing "15a" "UI not reachable (binary may not have embedded assets)"
   else
     echo "FAIL 15a: UI root did not return HTML"
-    kill "$UI_PID" 2>/dev/null || true
+    smoke_stop_ui
     exit 1
   fi
 
@@ -4262,15 +4270,13 @@ if [ "$UI_READY" -eq 1 ] || kill -0 "$UI_PID" 2>/dev/null; then
     smoke_ui_missing "15b" "/api/ui-config not reachable"
   else
     echo "FAIL 15b: /api/ui-config did not return JSON"
-    kill "$UI_PID" 2>/dev/null || true
+    smoke_stop_ui
     exit 1
   fi
-
-  kill "$UI_PID" 2>/dev/null || true
-  wait "$UI_PID" 2>/dev/null || true
 else
   smoke_ui_missing "Phase 15" "binary exited immediately (no UI assets embedded)"
 fi
+smoke_stop_ui
 
 echo ""
 echo "=== Phase 16: stdio server leaves no orphan after shutdown ==="
