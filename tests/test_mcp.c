@@ -2131,8 +2131,10 @@ static int issue403_initialize_count_calls(const char *session_root, bool approv
 TEST(mcp_issue403_sensitive_root_stops_before_discovery_count) {
     int sensitive =
         issue403_initialize_count_calls("C:/Users/dev/AppData/Local/Programs/Antigravity", false);
+    int system = issue403_initialize_count_calls("C:/Windows/System32", false);
     int ordinary = issue403_initialize_count_calls("C:/Users/dev/projects/app", false);
     ASSERT_EQ(sensitive, 0);
+    ASSERT_EQ(system, 0);
     ASSERT_EQ(ordinary, 1);
     PASS();
 }
@@ -26103,7 +26105,7 @@ TEST(index_recovery_systemic_exit_nonzero_gives_up) {
  * auto_watch_value: NULL leaves the key unset (exercises the default),
  * otherwise the key is set to that value before initialize.
  * Returns a negative code on fixture setup failure. */
-static int auto_watch_connect_watch_count(const char *auto_watch_value) {
+static int auto_watch_connect_watch_count(const char *auto_watch_value, bool outside_allowed_root) {
     char cache[256];
     snprintf(cache, sizeof(cache), "/tmp/cbm-autowatch-cache-XXXXXX");
     if (!cbm_mkdtemp(cache)) {
@@ -26112,7 +26114,9 @@ static int auto_watch_connect_watch_count(const char *auto_watch_value) {
 
     char repodir[512];
     snprintf(repodir, sizeof(repodir), "%s/repo", cache);
-    if (th_mkdir_p(repodir) != 0) {
+    char allowed_root[512];
+    snprintf(allowed_root, sizeof(allowed_root), "%s/allowed", cache);
+    if (th_mkdir_p(repodir) != 0 || (outside_allowed_root && th_mkdir_p(allowed_root) != 0)) {
         th_rmtree(cache);
         return -2;
     }
@@ -26158,15 +26162,16 @@ static int auto_watch_connect_watch_count(const char *auto_watch_value) {
         }
 
         cbm_mcp_server_t *srv = cbm_mcp_server_new(NULL);
-        if (srv) {
+        if (srv && (!outside_allowed_root ||
+                    cbm_mcp_server_set_session_context(srv, repodir, allowed_root))) {
             cbm_mcp_server_set_watcher(srv, watcher);
             cbm_mcp_server_set_config(srv, cfg);
             char *resp = cbm_mcp_server_handle(
                 srv, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}");
             free(resp);
             count = cbm_watcher_watch_count(watcher);
-            cbm_mcp_server_free(srv);
         }
+        cbm_mcp_server_free(srv);
     }
 
     if (watcher) {
@@ -26190,7 +26195,7 @@ static int auto_watch_connect_watch_count(const char *auto_watch_value) {
  * no-behavior-change promise of the auto_watch gate: existing users keep
  * background auto-sync without touching config. */
 TEST(mcp_auto_watch_default_registers_watcher_on_connect) {
-    int count = auto_watch_connect_watch_count(NULL);
+    int count = auto_watch_connect_watch_count(NULL, false);
     if (count < 0) {
         PASS(); /* fixture setup failed (tmpdir/cwd unavailable) — skip */
     }
@@ -26201,11 +26206,16 @@ TEST(mcp_auto_watch_default_registers_watcher_on_connect) {
 /* auto_watch=false → NO watcher registered on connect. RED on pre-gate code
  * (registration was unconditional and the key did not exist). */
 TEST(mcp_auto_watch_false_skips_watcher_on_connect) {
-    int count = auto_watch_connect_watch_count("false");
+    int count = auto_watch_connect_watch_count("false", false);
     if (count < 0) {
         PASS(); /* fixture setup failed (tmpdir/cwd unavailable) — skip */
     }
     ASSERT_EQ(count, 0);
+    PASS();
+}
+
+TEST(mcp_workspace_boundary_skips_watcher_for_existing_index) {
+    ASSERT_EQ(auto_watch_connect_watch_count(NULL, true), 0);
     PASS();
 }
 
@@ -29229,6 +29239,7 @@ SUITE(mcp) {
     /* auto_watch gate (distilled from PR #625) */
     RUN_TEST(mcp_auto_watch_default_registers_watcher_on_connect);
     RUN_TEST(mcp_auto_watch_false_skips_watcher_on_connect);
+    RUN_TEST(mcp_workspace_boundary_skips_watcher_for_existing_index);
     RUN_TEST(mcp_auto_watch_false_skips_supervised_autoindex_issue853);
     RUN_TEST(autoindex_skip_reports_numeric_limit_issue1466);
     RUN_TEST(autoindex_limit_guards_non_git_root_issue713);
