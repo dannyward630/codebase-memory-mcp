@@ -498,7 +498,8 @@ static bool status_has_local_changes(const wc_fields_t *fields) {
         strcmp(fields->item, "normal") != 0 && strcmp(fields->item, "external") != 0;
     bool props_changed = fields->props[0] && strcmp(fields->props, "none") != 0 &&
                          strcmp(fields->props, "normal") != 0;
-    return item_changed || props_changed;
+    bool tree_conflicted = strcmp(fields->tree_conflicted, "true") == 0;
+    return item_changed || props_changed || tree_conflicted;
 }
 
 static int finalize_status(parser_t *parser, const wc_fields_t *fields) {

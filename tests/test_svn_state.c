@@ -352,6 +352,29 @@ TEST(parse_reads_svn_1_14_layout_with_nested_commit_and_lock) {
     PASS();
 }
 
+TEST(parse_tree_conflict_marks_an_otherwise_normal_entry_changed) {
+    wc_fixture_t fixture;
+    ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_tree_conflict"));
+    const char *const attributes[] = {"", " tree-conflicted=\"false\"", " tree-conflicted=\"true\""};
+    for (size_t i = 0; i < sizeof(attributes) / sizeof(attributes[0]); i++) {
+        char xml[512];
+        int written = snprintf(xml, sizeof(xml),
+                               "<status><target path=\".\"><entry path=\".\">"
+                               "<wc-status item=\"normal\" props=\"none\" revision=\"7\"%s/>"
+                               "</entry></target></status>",
+                               attributes[i]);
+        ASSERT_TRUE(written > 0 && (size_t)written < sizeof(xml));
+        cbm_svn_observation_t observation = {0};
+        ASSERT_EQ(parse_xml(fixture.root, fixture.xml, xml, &observation), CBM_SVN_PROBE_OK);
+        ASSERT_EQ(observation.has_local_changes, i == 2);
+        ASSERT_EQ(observation.entry_count, 1);
+        ASSERT_EQ(observation.candidate_count, 0);
+        ASSERT_EQ(observation.bytes_hashed, 0);
+    }
+    th_cleanup(fixture.base);
+    PASS();
+}
+
 TEST(parse_empty_target_is_not_a_working_copy) {
     wc_fixture_t fixture;
     ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_not_wc"));
@@ -899,6 +922,7 @@ SUITE(svn_state) {
     RUN_TEST(parse_clean_props_and_externals_are_not_local_changes);
     RUN_TEST(parse_file_and_directory_externals_follow_reported_status);
     RUN_TEST(parse_reads_svn_1_14_layout_with_nested_commit_and_lock);
+    RUN_TEST(parse_tree_conflict_marks_an_otherwise_normal_entry_changed);
     RUN_TEST(parse_empty_target_is_not_a_working_copy);
     RUN_TEST(parse_rejects_entries_outside_the_root);
     RUN_TEST(walk_skips_discovery_excluded_candidate_directory);
