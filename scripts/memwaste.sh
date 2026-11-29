@@ -84,52 +84,29 @@ mkdir -p "$OUT"
 DUMP="$OUT/memwaste.jsonl"
 rm -f "$DUMP"
 
+# Use a new cache for each measurement so it cannot pick up an older index.
+# The shared helper also gives Windows the protected ancestry needed by the
+# cache, daemon rendezvous and staged executable.
+# shellcheck source=test-runtime.sh
+source "$ROOT/scripts/test-runtime.sh"
+cbm_test_runtime_init
 RUN_BIN="$BIN"
-if command -v cygpath >/dev/null 2>&1 && ! command -v winepath >/dev/null 2>&1; then
-    # Native Windows: the server walks the ancestor chain of its binary, cache and
-    # runtime directories and refuses any that grant mutation to untrusted SIDs.
-    # The checkout and msys /tmp both do, so the run happens from a root under
-    # USERPROFILE stamped to the current user, SYSTEM and Administrators -- by
-    # SID, the way scripts/memlab.sh does it (#1532).
-    PROFILE_DIR="$(cygpath -u "$USERPROFILE")"
-    WORK="$(mktemp -d "$PROFILE_DIR/cbm-mw.XXXXXX")"
-    WORK_W="$(cygpath -w "$WORK")"
-    SID_QUERY='[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value'
-    ME="$(powershell.exe -NoProfile -NonInteractive -Command "$SID_QUERY" 2>/dev/null | tr -d '\r\n')"
-    case "$ME" in
-    S-1-*) ME="*$ME" ;;
-    *) echo "memwaste.sh: could not resolve the current user's SID" >&2; exit 2 ;;
-    esac
-    if ! MSYS2_ARG_CONV_EXCL='*' icacls "$WORK_W" /inheritance:r \
-        /grant:r "${ME}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q >/dev/null 2>&1; then
-        echo "memwaste.sh: could not stamp $WORK" >&2
-        exit 2
-    fi
-    mkdir -p "$WORK/cache" "$WORK/rt"
-    cp "$BIN.exe" "$WORK/codebase-memory-mcp.exe" 2>/dev/null || cp "$BIN" "$WORK/codebase-memory-mcp.exe"
-    RUN_BIN="$WORK/codebase-memory-mcp.exe"
-    CACHE_DIR="$WORK_W\\cache"
-    RUNTIME="$WORK_W\\rt"
-    DUMP_ENV="$(cygpath -w "$DUMP")"
-else
-    WORK="$(mktemp -d /tmp/cbm-mw.XXXXXX)"
-    chmod 700 "$WORK"
-    # A fresh cache every run: an existing index turns --mode full into an
-    # incremental pass that measures hashing instead of indexing.
-    rm -rf "$OUT/cache"
-    mkdir -p "$OUT/cache"
-    CACHE_DIR="$OUT/cache"
-    RUNTIME="$WORK"
-    DUMP_ENV="$DUMP"
-fi
-
-# CBM_MEMWASTE_KEEP=1 keeps the private root (binary copy, cache, logs) for inspection.
 cleanup() {
-    if [ "${CBM_MEMWASTE_KEEP:-0}" != 1 ]; then
-        rm -rf "$WORK"
+    if [ "${CBM_MEMWASTE_KEEP:-0}" = 1 ]; then
+        echo "memwaste.sh: private state kept at $CBM_TEST_RUNTIME_ROOT" >&2
+    else
+        cbm_test_runtime_cleanup "$RUN_BIN"
     fi
 }
 trap cleanup EXIT
+
+DUMP_ENV="$DUMP"
+if command -v cygpath >/dev/null 2>&1 && ! command -v winepath >/dev/null 2>&1; then
+    staged="$CBM_TEST_RUNTIME_ROOT/codebase-memory-mcp.exe"
+    cp "$BIN.exe" "$staged" 2>/dev/null || cp "$BIN" "$staged"
+    RUN_BIN="$staged"
+    DUMP_ENV="$(cygpath -w "$DUMP")"
+fi
 
 # One explicit memory budget on every venue. Left to the daemon, the budget
 # follows the machine's RAM: 1792 MB on the 7 GB macos-14 runner, about 4 GB on
@@ -143,13 +120,13 @@ MEMWASTE_BUDGET_MB="${CBM_MEM_BUDGET_MB:-4096}"
 
 INDEX_RC=0
 CBM_MEM_BUDGET_MB="$MEMWASTE_BUDGET_MB" \
-    CBM_MEMWASTE=1 CBM_MEMWASTE_OUT="$DUMP_ENV" CBM_CACHE_DIR="$CACHE_DIR" CBM_RUNTIME_DIR="$RUNTIME" \
+    CBM_MEMWASTE=1 CBM_MEMWASTE_OUT="$DUMP_ENV" \
     CBM_LOG_LEVEL=error "$RUN_BIN" cli index_repository --repo-path "$REPO" --mode full \
     >"$OUT/index.json" || INDEX_RC=$?
 if [ "$INDEX_RC" -ne 0 ]; then
     # A failed index is a finding about the flavour, never a silent partial report.
     echo "memwaste.sh: the index failed (rc=$INDEX_RC); its logs follow" >&2
-    for log in "$WORK"/cache/logs/* "$WORK"/cache/logs/.worker-log-* "$OUT"/cache/logs/* "$OUT"/cache/logs/.worker-log-*; do
+    for log in "$CBM_TEST_CACHE_DIR_HOST"/logs/* "$CBM_TEST_CACHE_DIR_HOST"/logs/.worker-log-*; do
         if [ -f "$log" ]; then
             echo "--- $log" >&2
             tail -n 60 "$log" >&2

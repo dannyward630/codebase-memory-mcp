@@ -94,3 +94,63 @@ done < "$ENV_LOG"
 [[ ! -e "$private_root" ]] || fail "memlab left its private root behind: $private_root"
 
 echo "PASS: memlab harness isolates its daemon runtime and cache from the caller"
+
+# The memory-waste profiler also starts a product process. Its reports
+# directory can be reused, so the profiler must leave existing cache data
+# there alone and clean only its own temporary state.
+WASTE_PROBE="$WORKDIR/memwaste-probe"
+if command -v cygpath >/dev/null 2>&1 && ! command -v winepath >/dev/null 2>&1; then
+    WASTE_PROBE+=".exe"
+fi
+cat > "$WASTE_PROBE" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == cli ]]; then
+    printf '%s\t%s\n' "$CBM_CACHE_DIR" "$CBM_RUNTIME_DIR" >> "$WASTE_PROBE_LOG"
+    touch "$CBM_RUNTIME_DIR/probe-endpoint"
+    exit 42
+fi
+if [[ "$1 $2" == 'daemon status' ]]; then
+    if [[ "$WASTE_PROBE_STATE" == muted ]]; then
+        echo 'daemon: not responding (endpoint held by pid 123)'
+    else
+        echo 'daemon: not running'
+    fi
+    exit 1
+fi
+exit 2
+EOF
+chmod +x "$WASTE_PROBE"
+WASTE_OUT="$WORKDIR/memwaste-output"
+mkdir -p "$WASTE_OUT/cache"
+touch "$WASTE_OUT/cache/caller-data"
+
+for state in muted stopped; do
+    rc=0
+    CBM_MEMWASTE_KEEP=0 CBM_RUNTIME_DIR="$CALLER_RUNTIME" CBM_CACHE_DIR="$CALLER_CACHE" \
+    WASTE_PROBE_LOG="$WORKDIR/waste-$state.log" WASTE_PROBE_STATE="$state" \
+        bash "$ROOT/scripts/memwaste.sh" "$WORKDIR" --binary "$WASTE_PROBE" --out "$WASTE_OUT" \
+        > "$WORKDIR/waste-$state.out" 2>&1 || rc=$?
+    [[ "$rc" -eq 1 && -s "$WORKDIR/waste-$state.log" ]] ||
+        fail "memwaste did not report the fixture index failure"
+    [[ -f "$WASTE_OUT/cache/caller-data" ]] || fail "memwaste removed existing output cache data"
+    IFS=$'\t' read -r cache runtime < "$WORKDIR/waste-$state.log"
+    cache=$(normalize_path "$cache")
+    runtime=$(normalize_path "$runtime")
+    [[ "$runtime" != "$CALLER_RUNTIME_NORMALIZED" && "$cache" != "$CALLER_CACHE_NORMALIZED" ]] ||
+        fail "memwaste handed caller state to the product"
+    if [[ "$state" == muted ]]; then
+        [[ -d "$cache" && -d "$runtime" ]] ||
+            fail "memwaste discarded state without confirming daemon shutdown"
+        private_root=$(cd "$runtime/.." && pwd -P)
+        case "${private_root##*/}" in
+            cbmrt.?*|cbmrt-?*) ;;
+            *) fail "unexpected memwaste fixture root: $private_root" ;;
+        esac
+        [[ "$runtime" == "$private_root/runtime" && "$cache" == "$private_root/cache" &&
+           -f "$runtime/probe-endpoint" ]] || fail "unexpected memwaste fixture paths"
+        rm -rf -- "$private_root"
+    elif [[ -e "$cache" || -e "$runtime" ]]; then
+        fail "memwaste left private state after confirmed shutdown"
+    fi
+done
+echo "PASS: memwaste preserves caller data and confirms shutdown before private cleanup"
