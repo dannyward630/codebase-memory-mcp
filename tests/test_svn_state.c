@@ -281,22 +281,53 @@ TEST(parse_file_and_directory_externals_follow_reported_status) {
         {"modified", "normal", 1, sizeof(directory_content) - 1U},
         {"modified", "modified", 2, sizeof(directory_content) + sizeof(file_content) - 2U},
     };
+    /* SVN 1.14.5 emits both a directory-external placeholder and the
+     * directory's working-copy entry. Only its reported changes are hashed. */
+    static const char status[] =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<status>\n"
+            "<target path=\".\">\n"
+            "<entry path=\".\">\n"
+            "<wc-status props=\"normal\" item=\"normal\" revision=\"3\">\n"
+            "<commit revision=\"3\"><author>root</author><date>2026-11-29T08:46:12.608432Z</date></commit>\n"
+            "</wc-status>\n"
+            "</entry>\n"
+            "<entry path=\"directory-external\">\n"
+            "<wc-status item=\"external\" props=\"none\">\n"
+            "</wc-status>\n"
+            "</entry>\n"
+            "<entry path=\"file-external.c\">\n"
+            "<wc-status props=\"none\" item=\"%s\" revision=\"3\" file-external=\"true\">\n"
+            "<commit revision=\"2\"><author>root</author><date>2026-11-29T08:46:12.555157Z</date></commit>\n"
+            "</wc-status>\n"
+            "</entry>\n"
+            "<entry path=\"local.c\">\n"
+            "<wc-status props=\"none\" item=\"normal\" revision=\"3\">\n"
+            "<commit revision=\"2\"><author>root</author><date>2026-11-29T08:46:12.555157Z</date></commit>\n"
+            "</wc-status>\n"
+            "</entry>\n"
+            "<entry path=\"directory-external\">\n"
+            "<wc-status item=\"normal\" revision=\"3\" props=\"none\">\n"
+            "<commit revision=\"2\"><author>root</author><date>2026-11-29T08:46:12.555157Z</date></commit>\n"
+            "</wc-status>\n"
+            "</entry>\n"
+            "<entry path=\"directory-external/shared.c\">\n"
+            "<wc-status props=\"none\" item=\"%s\" revision=\"3\">\n"
+            "<commit revision=\"2\"><author>root</author><date>2026-11-29T08:46:12.555157Z</date></commit>\n"
+            "</wc-status>\n"
+            "</entry>\n"
+            "</target>\n"
+            "</status>\n";
+    ASSERT_TRUE(wc_write(&fixture, "local.c", "int local_value;\n"));
+
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         char xml[4096];
-        int written = snprintf(
-            xml, sizeof(xml),
-            "<status><target path=\".\">"
-            "<entry path=\"directory-external\"><wc-status item=\"external\" props=\"none\"/>"
-            "</entry><entry path=\"file-external.c\">"
-            "<wc-status item=\"%s\" props=\"none\" file-external=\"true\"/></entry>"
-            "<entry path=\"directory-external\"><wc-status item=\"normal\" props=\"none\"/>"
-            "</entry><entry path=\"directory-external/shared.c\">"
-            "<wc-status item=\"%s\" props=\"none\"/></entry></target></status>",
-            cases[i].file_item, cases[i].directory_item);
+        int written = snprintf(xml, sizeof(xml), status, cases[i].file_item,
+                               cases[i].directory_item);
         ASSERT_TRUE(written > 0 && (size_t)written < sizeof(xml));
         cbm_svn_observation_t observation = {0};
         ASSERT_EQ(parse_xml(fixture.root, fixture.xml, xml, &observation), CBM_SVN_PROBE_OK);
-        ASSERT_EQ(observation.entry_count, 4);
+        ASSERT_EQ(observation.entry_count, 6);
         ASSERT_EQ(observation.candidate_count, cases[i].candidates);
         ASSERT_EQ(observation.bytes_hashed, cases[i].bytes);
         ASSERT_EQ(observation.has_local_changes, cases[i].candidates > 0);
