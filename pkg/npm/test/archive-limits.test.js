@@ -359,15 +359,22 @@ test('Windows zip extraction rejects a member that yields more bytes than it dec
     assert.deepEqual(fs.readdirSync(destination), []);
   }));
 
-test('Windows zip extraction installs only the executable', { skip: WINDOWS_ONLY }, () =>
+test('Windows zip extraction installs only the executable with a minimal PATH', { skip: WINDOWS_ONLY }, () =>
   withScratch(async (root) => {
     const archive = path.join(root, 'release.zip');
     fs.writeFileSync(archive, buildZip(releaseEntries(WINDOWS_ARCHIVE_NAMES)));
     const destination = makeDestination(root);
 
-    extractZipOnWindows(
-      archive, destination, WINDOWS_ARCHIVE_NAMES, [WINDOWS_BINARY_NAME],
-    );
+    const originalPath = process.env.PATH;
+    try {
+      process.env.PATH = root;
+      extractZipOnWindows(
+        archive, destination, WINDOWS_ARCHIVE_NAMES, [WINDOWS_BINARY_NAME],
+      );
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+    }
 
     assert.equal(
       fs.readFileSync(path.join(destination, WINDOWS_BINARY_NAME), 'utf8'),
