@@ -30,6 +30,10 @@ normalize_path() {
 }
 
 ENV_PROBE="$WORKDIR/environment-probe"
+# Select the native-Windows staging path when running under MSYS.
+if command -v cygpath >/dev/null 2>&1 && ! command -v winepath >/dev/null 2>&1; then
+    ENV_PROBE+=".exe"
+fi
 cat > "$ENV_PROBE" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\t%s\n' "${CBM_CACHE_DIR-}" "${CBM_RUNTIME_DIR-}" >> "$CBM_SOAK_ENV_PROBE"

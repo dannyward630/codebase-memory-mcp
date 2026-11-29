@@ -47,6 +47,10 @@ echo "served=0 failed=0"
 exit 1
 EOF
 DUMMY_BINARY="$WORKDIR/dummy-binary"
+# Select the native-Windows staging path when running under MSYS.
+if command -v cygpath >/dev/null 2>&1 && ! command -v winepath >/dev/null 2>&1; then
+    DUMMY_BINARY+=".exe"
+fi
 printf '#!/usr/bin/env bash\nexit 0\n' > "$DUMMY_BINARY"
 chmod +x "$SHIM_DIR/python3" "$DUMMY_BINARY"
 

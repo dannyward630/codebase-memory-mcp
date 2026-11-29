@@ -84,93 +84,21 @@ source "$(dirname "${BASH_SOURCE[0]}")/test-runtime.sh"
 cbm_test_runtime_init
 trap 'cbm_test_runtime_cleanup "$BINARY"' EXIT
 
-# Give this run a deterministic host-side daemon log. Wine needs a Windows-form
-# cache path in the child environment while this Bash harness retains the host
-# path.
-#
-# On native Windows the cache CANNOT live under msys /tmp: the server's
-# cache-private executable-identity check walks the cache path's ancestors
-# and fails closed on C:\msys64, whose DACL grants mutation to Authenticated
-# Users. Place it under the user profile and stamp a reset-first strict DACL.
-soak_stamp_windows_dir() {
-    local dir_w me output
-    dir_w="$(cygpath -w "$1")"
-    # Qualify with the domain: a bare name from coreutils `whoami` resolves
-    # against the machine first, so on a host whose name equals the user's the
-    # grant lands on an empty principal.
-    # Identify the account by SID, never by name. icacls resolves a bare name
-    # against the machine first, so a host whose name equals the user's grants
-    # to an empty principal (#1532); and a USERDOMAIN-qualified name is
-    # UNRESOLVABLE on a workgroup machine — "WORKGROUP\test: No mapping between
-    # account names and security IDs was done" — which fails the grant outright
-    # and silently leaves the tree writable by Authenticated Users. A SID has
-    # neither ambiguity, and the SYSTEM/Administrators grants below already use
-    # this form. Name lookup remains only as a fallback where PowerShell is
-    # unavailable.
-    me="$(powershell.exe -NoProfile -NonInteractive -Command \
-        '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value' 2>/dev/null |
-        tr -d '\r\n')"
-    case "${me}" in
-    S-1-*) me="*${me}" ;;
-    *)
-        me="$(whoami | tr -d '\r')"
-        if [ -n "${USERDOMAIN:-}" ]; then
-            me="${USERDOMAIN}\\${me}"
-        fi
-        ;;
-    esac
-    if ! output=$(MSYS2_ARG_CONV_EXCL='*' icacls "$dir_w" /reset /Q 2>&1); then
-        echo "FAIL: soak DACL normalize failed (dir=$dir_w user=$me)" >&2
-        printf '%s\n' "$output" >&2
-        return 1
-    fi
-    if ! output=$(MSYS2_ARG_CONV_EXCL='*' icacls "$dir_w" /inheritance:r \
-        /grant:r "${me}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' \
-        /Q 2>&1); then
-        echo "FAIL: soak DACL stamp failed (dir=$dir_w user=$me)" >&2
-        printf '%s\n' "$output" >&2
-        return 1
-    fi
-}
-
-SOAK_WIN_ROOT=""
 SOAK_NATIVE_WINDOWS=false
 if [[ "$BINARY" == *.exe ]] && command -v cygpath >/dev/null 2>&1 &&
     ! command -v winepath >/dev/null 2>&1; then
     SOAK_NATIVE_WINDOWS=true
-    # The server's cache-private hardening walks the FULL ancestor chain of
-    # both the executable and the cache dir and fails (or silently disables
-    # diagnostics) on any ancestor granting mutation to untrusted SIDs. The
-    # msys /tmp tree and repo checkouts both carry such ACEs, so neither can
-    # host the soak. The user profile is the one ancestry that is clean on
-    # runners and dev machines alike — the Windows guard suites already run
-    # their binaries from copies there for the same reason. Copy the binary
-    # into a stamped root under USERPROFILE and cache beside it.
-    SOAK_WIN_ROOT=$(mktemp -d "$(cygpath "$USERPROFILE")/cbm-soak.XXXXXX")
-    if ! soak_stamp_windows_dir "$SOAK_WIN_ROOT"; then
-        rm -rf -- "$SOAK_WIN_ROOT"
-        exit 1
-    fi
-    cp "$BINARY" "$SOAK_WIN_ROOT/codebase-memory-mcp.exe"
-    BINARY="$SOAK_WIN_ROOT/codebase-memory-mcp.exe"
-    SOAK_CACHE_DIR_HOST="$SOAK_WIN_ROOT/cache"
-    mkdir -p "$SOAK_CACHE_DIR_HOST"
-    SOAK_WIN_ROOT_W="$(cygpath -w "$SOAK_WIN_ROOT")"
-    if ! SOAK_DACL_OUTPUT=$(MSYS2_ARG_CONV_EXCL='*' icacls "${SOAK_WIN_ROOT_W}\\*" \
-        /reset /T /C /Q 2>&1); then
-        echo "FAIL: soak child DACL reset failed (dir=$SOAK_WIN_ROOT_W)" >&2
-        printf '%s\n' "$SOAK_DACL_OUTPUT" >&2
-        rm -rf -- "$SOAK_WIN_ROOT"
-        exit 1
-    fi
-else
-    SOAK_CACHE_DIR_HOST="$CBM_TEST_CACHE_DIR_HOST"
+    # Share the protected ancestry used by the private cache and runtime.
+    cp "$BINARY" "$CBM_TEST_RUNTIME_ROOT/codebase-memory-mcp.exe"
+    BINARY="$CBM_TEST_RUNTIME_ROOT/codebase-memory-mcp.exe"
 fi
-SOAK_CACHE_DIR_VALUE="$SOAK_CACHE_DIR_HOST"
+
+# Wine needs a Windows-form cache path while the harness reads logs via the
+# host path. Native Windows already gets a Windows path from the helper.
+SOAK_CACHE_DIR_HOST="$CBM_TEST_CACHE_DIR_HOST"
+SOAK_CACHE_DIR_VALUE="$CBM_CACHE_DIR"
 if [[ "$BINARY" == *.exe ]] && command -v winepath >/dev/null 2>&1; then
     SOAK_CACHE_DIR_VALUE=$(winepath -w "$SOAK_CACHE_DIR_HOST")
-elif [[ "$BINARY" == *.exe ]] && command -v cygpath >/dev/null 2>&1; then
-    SOAK_CACHE_DIR_VALUE=$(cygpath -w "$SOAK_CACHE_DIR_HOST")
 fi
 DAEMON_LOG="$SOAK_CACHE_DIR_HOST/logs/cbm-daemon.log"
 DIAG_FILE=""
@@ -225,12 +153,9 @@ soak_cleanup() {
         cp "$DAEMON_LOG" "$RESULTS_DIR/cbm-daemon.log" 2>/dev/null || true
     fi
     rm -rf -- "$SOAK_PROJECT"
-    # The helper stops this run's private daemon before removing its root and
-    # leaves the root behind for diagnosis when the daemon will not stop. The
-    # native-Windows cache sits under SOAK_WIN_ROOT, which goes only after the
-    # daemon check because the binary it probes with is the copy inside it.
+    # Keep the private cache and staged executable if the daemon may still
+    # be using them.
     cbm_test_runtime_cleanup "$BINARY"
-    [ -z "${SOAK_WIN_ROOT:-}" ] || rm -rf -- "$SOAK_WIN_ROOT"
 }
 
 # MSYS filesystem FIFOs do not provide a faithful stdin stream to a native
