@@ -13256,18 +13256,26 @@ TEST(cli_uninstall_help_does_not_uninstall_issue1038) {
 TEST(cli_install_and_update_help_precedes_other_options) {
     char *install_argv[] = {(char *)"--dry-run", (char *)"--force", (char *)"--help"};
     char *update_argv[] = {(char *)"--dry-run", (char *)"--force", (char *)"-h"};
-    cli_fd_capture_t capture;
-    cli_fd_capture_begin(&capture, stdout, STDOUT_FILENO);
+    FILE *capture = tmpfile();
+    ASSERT_NOT_NULL(capture);
+    int saved = cli_uninstall_redirect_stream(stdout, capture);
+    if (saved < 0) {
+        fclose(capture);
+        FAIL("could not capture CLI help output");
+    }
+
     int install_rc = cbm_cmd_install(3, install_argv);
     int update_rc = cbm_cmd_update(3, update_argv);
-    char *output = cli_fd_capture_end(&capture);
+    bool restored = cli_uninstall_restore_stream(stdout, saved);
+    char output[4096];
+    bool captured = cli_uninstall_capture_text(capture, output, sizeof(output));
+    fclose(capture);
 
+    ASSERT_TRUE(restored && captured);
     ASSERT_EQ(install_rc, 0);
     ASSERT_EQ(update_rc, 0);
-    ASSERT_NOT_NULL(output);
     ASSERT_NOT_NULL(strstr(output, "Usage: codebase-memory-mcp install"));
     ASSERT_NOT_NULL(strstr(output, "Usage: codebase-memory-mcp update"));
-    free(output);
     PASS();
 }
 
