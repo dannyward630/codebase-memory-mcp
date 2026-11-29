@@ -83,4 +83,20 @@ done < "$ENV_LOG"
 
 [[ ! -e "$private_root" ]] || fail "soak-test left its private root behind: $private_root"
 
+# A rejected protected root must stop the native harness before the product
+# sees any runtime or cache environment.
+if [[ "$ENV_PROBE" == *.exe ]]; then
+    rejected_log="$WORKDIR/rejected-environment.log"
+    if CBM_CI_TEMP_ROOT="$WORKDIR/missing-protected-parent" \
+        CBM_CACHE_DIR="$CALLER_CACHE" CBM_RUNTIME_DIR="$CALLER_RUNTIME" \
+        CBM_SOAK_ENV_PROBE="$rejected_log" RESULTS_DIR="$WORKDIR/rejected-results" \
+        "$ROOT/scripts/soak-test.sh" "$ENV_PROBE" 1 --skip-crash-test \
+        > "$WORKDIR/rejected.out" 2>&1; then
+        fail "soak accepted an invalid protected runtime parent"
+    fi
+    [[ ! -e "$rejected_log" ]] || fail "soak started the product after runtime setup failed"
+    grep -q 'CBM_CI_TEMP_ROOT is not a real directory' "$WORKDIR/rejected.out" ||
+        fail "soak did not report the protected runtime setup failure"
+fi
+
 echo "PASS: soak harness isolates its daemon runtime and cache from the caller"
