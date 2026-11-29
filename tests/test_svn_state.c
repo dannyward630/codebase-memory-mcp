@@ -174,6 +174,46 @@ TEST(parse_content_edit_changes_content_not_semantic_signature) {
     PASS();
 }
 
+TEST(parse_numeric_entities_and_optional_metadata_preserve_fingerprints) {
+    wc_fixture_t fixture;
+    ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_numeric_entities"));
+    const char *filename = "caf\xC3\xA9-@.c";
+    const char *content = "int ordinary_value;\n";
+    ASSERT_TRUE(wc_write(&fixture, filename, content));
+
+    char path[2048];
+    wc_path(&fixture, filename, path, sizeof(path));
+    svn_entry_t entry = {path, "modified"};
+    cbm_svn_observation_t baseline = {0};
+    ASSERT_EQ(parse_entries(fixture.root, fixture.xml, &entry, 1, &baseline), CBM_SVN_PROBE_OK);
+    ASSERT_EQ(baseline.candidate_count, 1);
+    ASSERT_EQ(baseline.bytes_hashed, strlen(content));
+
+    const char *const encodings[] = {"caf&#233;-&#64;.c", "caf&#xE9;-&#x40;.c"};
+    for (size_t i = 0; i < sizeof(encodings) / sizeof(encodings[0]); i++) {
+        char xml[4096];
+        int written = snprintf(xml, sizeof(xml),
+                               "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n"
+                               "<status><target path=\".\"><entry path=\"%s\">\r\n"
+                               "<wc-status item=\"modified\" props=\"none\" revision=\"3\" "
+                               "future-attribute=\"metadata\">\r\n"
+                               "<future-element label=\"metadata\"/>\r\n"
+                               "</wc-status></entry></target></status>\r\n",
+                               encodings[i]);
+        ASSERT_TRUE(written > 0 && (size_t)written < sizeof(xml));
+        cbm_svn_observation_t encoded = {0};
+        ASSERT_EQ(parse_xml(fixture.root, fixture.xml, xml, &encoded), CBM_SVN_PROBE_OK);
+        ASSERT_EQ(encoded.entry_count, baseline.entry_count);
+        ASSERT_EQ(encoded.candidate_count, baseline.candidate_count);
+        ASSERT_EQ(encoded.bytes_hashed, baseline.bytes_hashed);
+        ASSERT_EQ(encoded.semantic_signature, baseline.semantic_signature);
+        ASSERT_EQ(encoded.content_signature, baseline.content_signature);
+    }
+
+    th_cleanup(fixture.base);
+    PASS();
+}
+
 TEST(parse_rejects_declarations_and_truncated_documents) {
     wc_fixture_t fixture;
     ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_xml"));
@@ -219,6 +259,49 @@ TEST(parse_clean_props_and_externals_are_not_local_changes) {
     ASSERT_EQ(parse_xml(fixture.root, fixture.xml, xml, &observation), CBM_SVN_PROBE_OK);
     ASSERT_FALSE(observation.has_local_changes);
     ASSERT_EQ(observation.entry_count, 2);
+    th_cleanup(fixture.base);
+    PASS();
+}
+
+TEST(parse_file_and_directory_externals_follow_reported_status) {
+    wc_fixture_t fixture;
+    ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_externals"));
+    const char directory_content[] = "int directory_external;\n";
+    const char file_content[] = "int file_external;\n";
+    ASSERT_TRUE(wc_write(&fixture, "directory-external/shared.c", directory_content));
+    ASSERT_TRUE(wc_write(&fixture, "file-external.c", file_content));
+
+    const struct {
+        const char *directory_item;
+        const char *file_item;
+        int candidates;
+        size_t bytes;
+    } cases[] = {
+        {"normal", "normal", 0, 0},
+        {"modified", "normal", 1, sizeof(directory_content) - 1U},
+        {"modified", "modified", 2, sizeof(directory_content) + sizeof(file_content) - 2U},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char xml[4096];
+        int written = snprintf(
+            xml, sizeof(xml),
+            "<status><target path=\".\">"
+            "<entry path=\"directory-external\"><wc-status item=\"external\" props=\"none\"/>"
+            "</entry><entry path=\"file-external.c\">"
+            "<wc-status item=\"%s\" props=\"none\" file-external=\"true\"/></entry>"
+            "<entry path=\"directory-external\"><wc-status item=\"normal\" props=\"none\"/>"
+            "</entry><entry path=\"directory-external/shared.c\">"
+            "<wc-status item=\"%s\" props=\"none\"/></entry></target></status>",
+            cases[i].file_item, cases[i].directory_item);
+        ASSERT_TRUE(written > 0 && (size_t)written < sizeof(xml));
+        cbm_svn_observation_t observation = {0};
+        ASSERT_EQ(parse_xml(fixture.root, fixture.xml, xml, &observation), CBM_SVN_PROBE_OK);
+        ASSERT_EQ(observation.entry_count, 4);
+        ASSERT_EQ(observation.candidate_count, cases[i].candidates);
+        ASSERT_EQ(observation.bytes_hashed, cases[i].bytes);
+        ASSERT_EQ(observation.has_local_changes, cases[i].candidates > 0);
+    }
+
     th_cleanup(fixture.base);
     PASS();
 }
@@ -811,8 +894,10 @@ TEST(format_path_arg_matches_the_client_runtime) {
 
 SUITE(svn_state) {
     RUN_TEST(parse_content_edit_changes_content_not_semantic_signature);
+    RUN_TEST(parse_numeric_entities_and_optional_metadata_preserve_fingerprints);
     RUN_TEST(parse_rejects_declarations_and_truncated_documents);
     RUN_TEST(parse_clean_props_and_externals_are_not_local_changes);
+    RUN_TEST(parse_file_and_directory_externals_follow_reported_status);
     RUN_TEST(parse_reads_svn_1_14_layout_with_nested_commit_and_lock);
     RUN_TEST(parse_empty_target_is_not_a_working_copy);
     RUN_TEST(parse_rejects_entries_outside_the_root);
