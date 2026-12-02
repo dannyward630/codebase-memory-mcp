@@ -8115,6 +8115,22 @@ TEST(tool_responses_carry_store_generation_issue2585) {
     yyjson_doc_free(sdoc);
     free(sinner);
 
+    ASSERT_EQ(cbm_store_begin(store), CBM_STORE_OK);
+    char *blocked = cbm_mcp_handle_tool(
+        srv, "get_code_snippet",
+        "{\"project\":\"test-project\","
+        "\"qualified_name\":\"test-project.cmd.server.main.ProcessOrder\"}");
+    ASSERT_NOT_NULL(blocked);
+    ASSERT_NOT_NULL(strstr(blocked, "index_snapshot_error"));
+    free(blocked);
+    ASSERT_EQ(cbm_store_rollback(store), CBM_STORE_OK);
+    sinner = snippet_process_order(srv, &sdoc);
+    ASSERT_NOT_NULL(sinner);
+    ASSERT_STR_EQ(yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(sdoc), "store_generation")),
+                  before);
+    yyjson_doc_free(sdoc);
+    free(sinner);
+
     /* An index run advances the store generation, not the coverage one. */
     char project_dir[512];
     snprintf(project_dir, sizeof(project_dir), "%s/project", tmp);

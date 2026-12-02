@@ -7227,20 +7227,6 @@ static coverage_path_result_t coverage_normalize_rel(const char *input, bool all
     return written > 0U || allow_root ? COVERAGE_PATH_OK : COVERAGE_PATH_INVALID;
 }
 
-/* #2585: the store generation ("u<db_uid>g<mutation_gen>") advances on every
- * index run, incremental ones included, and on every publication. It is read
- * when the response is built and names the publication current then; it does
- * not make the response one atomic read of that publication.
- * metadata.generation names the coverage-recording run and stays fixed across
- * incremental re-indexes. Empty when unreadable. */
-static void mcp_add_store_generation(yyjson_mut_doc *doc, yyjson_mut_val *obj, cbm_store_t *store) {
-    char generation[QUERY_GRAPH_GENERATION_CAP] = "";
-    if (!store || cbm_store_generation(store, generation, sizeof(generation)) != CBM_STORE_OK) {
-        generation[0] = '\0';
-    }
-    yyjson_mut_obj_add_strcpy(doc, obj, "store_generation", generation);
-}
-
 /* #2585: file_hashes.sha256 is the SHA-256 of the raw bytes the indexer read
  * (pipeline_incremental.c semantic_manifest_hash_file). Recomputing it is the
  * only way to say the bytes on disk are the bytes that were indexed: mtime and
@@ -7708,6 +7694,8 @@ static char *coverage_in_snapshot(cbm_store_t *store, char *project, const char 
     yyjson_mut_obj_add_int(doc, meta_obj, "coverage_version",
                            have_meta ? meta.coverage_version : 0);
     yyjson_mut_obj_add_bool(doc, meta_obj, "generation_matches", generation_matches);
+    /* Coverage generation identifies its recording run. The store generation
+     * identifies the graph publication this response actually read. */
     yyjson_mut_obj_add_str(doc, meta_obj, "store_generation", generation);
     yyjson_mut_obj_add_val(doc, root, "metadata", meta_obj);
 
@@ -9843,7 +9831,8 @@ static void bfs_to_toon_table(cbm_sb_t *sb, const char *key, cbm_traverse_result
     }
 }
 
-static char *snippet_suggestions(const char *input, cbm_node_t *nodes, int count);
+static char *snippet_suggestions(const char *input, cbm_node_t *nodes, int count,
+                                 const char *generation);
 
 /* Rank a candidate for name resolution. The label tier (callable > class-like >
  * module/file) is the primary key; WITHIN a tier the larger definition by line
@@ -11244,7 +11233,7 @@ static char *handle_trace_call_path(cbm_mcp_server_t *srv, const char *args) {
     bool trace_ambiguous = false;
     int sel = pick_resolved_node(nodes, node_count, &trace_ambiguous);
     if (trace_ambiguous) {
-        char *result = snippet_suggestions(func_name, nodes, node_count);
+        char *result = snippet_suggestions(func_name, nodes, node_count, NULL);
         free(func_name);
         free(project);
         free(direction);
@@ -14217,12 +14206,16 @@ static void copy_node(const cbm_node_t *src, cbm_node_t *dst) {
 }
 
 /* Build a JSON suggestions response for ambiguous or fuzzy results. */
-static char *snippet_suggestions(const char *input, cbm_node_t *nodes, int count) {
+static char *snippet_suggestions(const char *input, cbm_node_t *nodes, int count,
+                                 const char *generation) {
     yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *root = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root);
 
     yyjson_mut_obj_add_str(doc, root, "status", "ambiguous");
+    if (generation) {
+        yyjson_mut_obj_add_str(doc, root, "store_generation", generation);
+    }
 
     char msg[CBM_SZ_512];
     snprintf(msg, sizeof(msg),
@@ -14747,10 +14740,12 @@ static void snippet_set_source_prefix(yyjson_mut_doc *doc, yyjson_mut_val *root,
     snippet_obj_set_int(doc, root, "source_lines_returned", line_count);
 }
 
-static char *snippet_budget_floor(bool json_format, int max_output_tokens) {
+static char *snippet_budget_floor(bool json_format, int max_output_tokens,
+                                  const char *generation) {
     if (!json_format) {
         cbm_sb_t sb;
         cbm_sb_init(&sb);
+        cbm_tree_scalar_str(&sb, "store_generation", generation);
         cbm_tree_scalar_str(&sb, "source_mode", "omitted");
         cbm_tree_scalar_bool(&sb, "truncated", true);
         cbm_tree_scalar_str(&sb, "truncation_reason", "output_budget");
@@ -14763,6 +14758,7 @@ static char *snippet_budget_floor(bool json_format, int max_output_tokens) {
     yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *root = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root);
+    yyjson_mut_obj_add_str(doc, root, "store_generation", generation);
     yyjson_mut_obj_add_str(doc, root, "source_mode", "omitted");
     yyjson_mut_obj_add_bool(doc, root, "truncated", true);
     yyjson_mut_obj_add_str(doc, root, "truncation_reason", "output_budget");
@@ -14925,7 +14921,8 @@ static void file_doc_candidates_tree(cbm_sb_t *sb, cbm_store_t *store, const cha
 
 static char *build_snippet_response(cbm_mcp_server_t *srv, cbm_node_t *node,
                                     const char *match_method, bool include_neighbors,
-                                    cbm_node_t *alternatives, int alt_count, const char *args) {
+                                    cbm_node_t *alternatives, int alt_count, const char *args,
+                                    const char *generation) {
     char *root_path = get_project_root(srv, node->project);
 
     int original_start = node->start_line > 0 ? node->start_line : SKIP_ONE;
@@ -15035,7 +15032,7 @@ static char *build_snippet_response(cbm_mcp_server_t *srv, cbm_node_t *node,
     yyjson_mut_obj_add_str(doc, root_obj, "file_path", display_path);
     yyjson_mut_obj_add_int(doc, root_obj, "start_line", start);
     yyjson_mut_obj_add_int(doc, root_obj, "end_line", end);
-    mcp_add_store_generation(doc, root_obj, srv->store);
+    yyjson_mut_obj_add_str(doc, root_obj, "store_generation", generation);
     yyjson_mut_obj_add_bool(doc, root_obj, "content_verified", source_content_verified);
     if (source_drift) {
         yyjson_mut_obj_add_bool(doc, root_obj, "source_drift", true);
@@ -15251,7 +15248,7 @@ static char *build_snippet_response(cbm_mcp_server_t *srv, cbm_node_t *node,
      * fit, return a small continuation record. */
     if (bounded_default && (!payload || strlen(payload) > snippet_byte_budget)) {
         free(payload);
-        payload = snippet_budget_floor(json_format, max_output_tokens);
+        payload = snippet_budget_floor(json_format, max_output_tokens, generation);
     }
     yyjson_mut_doc_free(doc);
     yyjson_doc_free(props_doc); /* safe if NULL */
@@ -15512,7 +15509,7 @@ static char *handle_get_file_outline(cbm_mcp_server_t *srv, const char *args) {
  * trip; only a genuine tie returns suggestions. */
 static char *snippet_from_tier(cbm_mcp_server_t *srv, cbm_node_t *nodes, int count,
                                const char *input, const char *match_method, bool include_neighbors,
-                               const char *args) {
+                               const char *args, const char *generation) {
     if (count <= 0) {
         cbm_store_free_nodes(nodes, count);
         return NULL;
@@ -15520,7 +15517,7 @@ static char *snippet_from_tier(cbm_mcp_server_t *srv, cbm_node_t *nodes, int cou
     bool ambiguous = false;
     int sel = count == SKIP_ONE ? 0 : pick_resolved_node(nodes, count, &ambiguous);
     if (ambiguous) {
-        char *result = snippet_suggestions(input, nodes, count);
+        char *result = snippet_suggestions(input, nodes, count, generation);
         cbm_store_free_nodes(nodes, count);
         return result;
     }
@@ -15528,9 +15525,91 @@ static char *snippet_from_tier(cbm_mcp_server_t *srv, cbm_node_t *nodes, int cou
     copy_node(&nodes[sel], &node);
     cbm_store_free_nodes(nodes, count);
     char *result =
-        build_snippet_response(srv, &node, match_method, include_neighbors, NULL, 0, args);
+        build_snippet_response(srv, &node, match_method, include_neighbors, NULL, 0, args, generation);
     free_node_contents(&node);
     return result;
+}
+
+static char *snippet_in_snapshot(cbm_mcp_server_t *srv, cbm_store_t *store, char *project,
+                                 char *qn, bool include_neighbors, const char *args,
+                                 const char *generation) {
+    char *not_indexed = verify_project_indexed(store, project);
+    if (not_indexed) {
+        free(qn);
+        free(project);
+        return not_indexed;
+    }
+
+    /* Default to current project (same as all other tools) */
+    const char *effective_project = project ? project : srv->current_project;
+
+    /* Tier 1: Exact QN match */
+    cbm_node_t node = {0};
+    int rc = cbm_store_find_node_by_qn(store, effective_project, qn, &node);
+    if (rc == CBM_STORE_OK) {
+        char *result = build_snippet_response(srv, &node, NULL, include_neighbors, NULL, 0,
+                                              args, generation);
+        free_node_contents(&node);
+        free(qn);
+        free(project);
+        return result;
+    }
+
+    /* Tier 1b: a bare base QN names every signature-qualified overload of it
+     * (#2061). Finds nothing for QNs without a callable identity suffix. */
+    cbm_node_t *tier_nodes = NULL;
+    int tier_count = 0;
+    cbm_store_find_nodes_by_qn_base(store, effective_project, qn, false, &tier_nodes, &tier_count);
+    char *result = snippet_from_tier(srv, tier_nodes, tier_count, qn, "base", include_neighbors,
+                                     args, generation);
+
+    /* Tier 2: Suffix match — handles partial QNs ("main.HandleRequest")
+     * and short names ("ProcessOrder") via LIKE '%.X'. */
+    if (!result) {
+        tier_nodes = NULL;
+        tier_count = 0;
+        cbm_store_find_nodes_by_qn_suffix(store, effective_project, qn, &tier_nodes, &tier_count);
+        result = snippet_from_tier(srv, tier_nodes, tier_count, qn, "suffix", include_neighbors,
+                                   args, generation);
+    }
+
+    /* Tier 2b: the partial/short form of Tier 1b ("Session.upload"). */
+    if (!result) {
+        tier_nodes = NULL;
+        tier_count = 0;
+        cbm_store_find_nodes_by_qn_base(store, effective_project, qn, true, &tier_nodes,
+                                        &tier_count);
+        result = snippet_from_tier(srv, tier_nodes, tier_count, qn, "suffix", include_neighbors,
+                                   args, generation);
+    }
+
+    /* Tier 3: the C-macro namespace. A macro's QN is `<module>.<NAME>#macro`
+     * (CBM_MACRO_QN_SUFFIX), out of reach of '%.X'. Tried only when no
+     * definition answered to the name above (tie rule), for a short name, a
+     * partial QN, or the macro's plain QN. */
+    if (!result) {
+        char macro_qn[CBM_SZ_512];
+        int macro_len = snprintf(macro_qn, sizeof(macro_qn), "%s" CBM_MACRO_QN_SUFFIX, qn);
+        if (macro_len > 0 && (size_t)macro_len < sizeof(macro_qn)) {
+            tier_nodes = NULL;
+            tier_count = 0;
+            cbm_store_find_nodes_by_qn_suffix(store, effective_project, macro_qn, &tier_nodes,
+                                              &tier_count);
+            result = snippet_from_tier(srv, tier_nodes, tier_count, qn, "suffix", include_neighbors,
+                                       args, generation);
+        }
+    }
+    free(qn);
+    free(project);
+    if (result) {
+        return result;
+    }
+
+    /* Nothing found — guide the caller toward search_graph */
+    return cbm_mcp_text_result(
+        "symbol not found. Use search_graph(name_pattern=\"...\") first to discover "
+        "the exact qualified_name, then pass it to get_code_snippet.",
+        true);
 }
 
 static char *handle_get_code_snippet(cbm_mcp_server_t *srv, const char *args) {
@@ -15553,82 +15632,33 @@ static char *handle_get_code_snippet(cbm_mcp_server_t *srv, const char *args) {
         return _res;
     }
 
-    char *not_indexed = verify_project_indexed(store, project);
-    if (not_indexed) {
+    cbm_store_read_scope_t *scope = NULL;
+    int status = cbm_store_read_scope_open(store, NULL, NULL, &scope);
+    if (status != CBM_STORE_OK) {
+        mcp_discard_scope_store(srv, status);
         free(qn);
         free(project);
-        return not_indexed;
+        return cbm_mcp_text_result("index_snapshot_error: cannot open a stable snippet read", true);
     }
 
-    /* Default to current project (same as all other tools) */
-    const char *effective_project = project ? project : srv->current_project;
-
-    /* Tier 1: Exact QN match */
-    cbm_node_t node = {0};
-    int rc = cbm_store_find_node_by_qn(store, effective_project, qn, &node);
-    if (rc == CBM_STORE_OK) {
-        char *result = build_snippet_response(srv, &node, NULL, include_neighbors, NULL, 0, args);
-        free_node_contents(&node);
+    char generation[QUERY_GRAPH_GENERATION_CAP];
+    char *result;
+    if (cbm_store_generation(store, generation, sizeof(generation)) == CBM_STORE_OK) {
+        result = snippet_in_snapshot(srv, store, project, qn, include_neighbors, args, generation);
+    } else {
         free(qn);
         free(project);
-        return result;
+        result = cbm_mcp_text_result(
+            "index_metadata_error: generation metadata is unreadable; reindex before reading snippets",
+            true);
     }
-
-    /* Tier 1b: a bare base QN names every signature-qualified overload of it
-     * (#2061). Finds nothing for QNs without a callable identity suffix. */
-    cbm_node_t *tier_nodes = NULL;
-    int tier_count = 0;
-    cbm_store_find_nodes_by_qn_base(store, effective_project, qn, false, &tier_nodes, &tier_count);
-    char *result =
-        snippet_from_tier(srv, tier_nodes, tier_count, qn, "base", include_neighbors, args);
-
-    /* Tier 2: Suffix match — handles partial QNs ("main.HandleRequest")
-     * and short names ("ProcessOrder") via LIKE '%.X'. */
-    if (!result) {
-        tier_nodes = NULL;
-        tier_count = 0;
-        cbm_store_find_nodes_by_qn_suffix(store, effective_project, qn, &tier_nodes, &tier_count);
-        result =
-            snippet_from_tier(srv, tier_nodes, tier_count, qn, "suffix", include_neighbors, args);
+    status = cbm_store_read_scope_close(scope);
+    if (status != CBM_STORE_OK) {
+        mcp_discard_scope_store(srv, status);
+        free(result);
+        return cbm_mcp_text_result("index_snapshot_error: stable snippet read failed", true);
     }
-
-    /* Tier 2b: the partial/short form of Tier 1b ("Session.upload"). */
-    if (!result) {
-        tier_nodes = NULL;
-        tier_count = 0;
-        cbm_store_find_nodes_by_qn_base(store, effective_project, qn, true, &tier_nodes,
-                                        &tier_count);
-        result =
-            snippet_from_tier(srv, tier_nodes, tier_count, qn, "suffix", include_neighbors, args);
-    }
-
-    /* Tier 3: the C-macro namespace. A macro's QN is `<module>.<NAME>#macro`
-     * (CBM_MACRO_QN_SUFFIX), out of reach of '%.X'. Tried only when no
-     * definition answered to the name above (tie rule), for a short name, a
-     * partial QN, or the macro's plain QN. */
-    if (!result) {
-        char macro_qn[CBM_SZ_512];
-        int macro_len = snprintf(macro_qn, sizeof(macro_qn), "%s" CBM_MACRO_QN_SUFFIX, qn);
-        if (macro_len > 0 && (size_t)macro_len < sizeof(macro_qn)) {
-            tier_nodes = NULL;
-            tier_count = 0;
-            cbm_store_find_nodes_by_qn_suffix(store, effective_project, macro_qn, &tier_nodes,
-                                              &tier_count);
-            result = snippet_from_tier(srv, tier_nodes, tier_count, qn, "suffix", include_neighbors,
-                                       args);
-        }
-    }
-    free(qn);
-    free(project);
-    if (result) {
-        return result;
-    }
-
-    /* Nothing found — guide the caller toward search_graph */
-    return cbm_mcp_text_result(
-        "symbol not found. Use search_graph(name_pattern=\"...\") first to discover "
-        "the exact qualified_name, then pass it to get_code_snippet.",
-        true);
+    return result;
 }
 
 /* ── search_code v2: graph-augmented code search ─────────────── */
@@ -22437,7 +22467,7 @@ static char *dispatch_tool(cbm_mcp_server_t *srv, const char *tool_name, const c
 static bool mcp_tool_reads_in_batch(const char *tool_name) {
     static const char *const batched[] = {
         "trace_path",       "trace_call_path",
-        "get_architecture", "get_graph_schema",     "get_code_snippet", "get_file_outline",
+        "get_architecture", "get_graph_schema",     "get_file_outline",
         "compare_graphs",
     };
     for (size_t i = 0; tool_name && i < sizeof(batched) / sizeof(batched[0]); i++) {
