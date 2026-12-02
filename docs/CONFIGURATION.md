@@ -270,6 +270,15 @@ process that should share one daemon must see the same value — set it in the
 environment of your MCP client and your shell alike, or a CLI invocation without
 it will coordinate through the default location instead.
 
+**Codex Desktop on Windows.** If startup identifies a profile ancestor that
+grants `CodexSandboxUsers` Modify rights, choose a private runtime parent outside
+the rejected ancestry. A new directory beneath the same ancestor still fails
+validation. Keep the Codex Desktop ACL in place. Set `CBM_RUNTIME_DIR` in the
+environment that launches the MCP server and in any shell that should share its
+daemon. From a shell with the override set, run `codebase-memory-mcp config list`
+to check that startup succeeds. Restart the MCP client after changing its
+environment so its next server process receives the new value.
+
 **WSL2 and Windows drives (`/mnt/c`, `/mnt/e`, ...).** `CBM_CACHE_DIR` goes through
 the same private-directory check. With WSL's default automount options, DrvFs
 reports every directory as `0777` and ignores `chmod`, so a cache under
