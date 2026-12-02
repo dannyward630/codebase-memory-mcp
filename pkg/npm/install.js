@@ -25,6 +25,8 @@ const CANDIDATE_TIMEOUT_MS = 300_000;
 // Entry-count guard for the zip namespace check. Keep in sync with the Go
 // wrapper (pkg/go/cmd/codebase-memory-mcp/main.go) and the PyPI wrapper.
 const MAX_ARCHIVE_MEMBERS = 64;
+// Keep the checksum manifest bound in sync with the Go and PyPI wrappers.
+const MAX_CHECKSUM_BYTES = 64 * 1024;
 const DEFAULT_DOWNLOAD_BASE = `https://github.com/${REPO}/releases/download/v${VERSION}`;
 // install.sh's loopback pattern: plain HTTP only to an exact loopback
 // authority, for local smoke tests.
@@ -231,7 +233,7 @@ async function extractExactTarArchive(
   fs.chmodSync(target, 0o755);
 }
 
-function downloadHop(url, dest, loopback) {
+function downloadHop(url, dest, loopback, maxBytes) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let response = null;
@@ -289,7 +291,20 @@ function downloadHop(url, dest, loopback) {
 
       const file = fs.createWriteStream(dest, { flags: 'w' });
       piped = true;
-      pipeline(res, file, (err) => {
+      const streams = [res];
+      if (maxBytes !== undefined) {
+        streams.push(async function* (source) {
+          let received = 0;
+          for await (const chunk of source) {
+            received += chunk.length;
+            if (received > maxBytes) {
+              throw new Error(`Download exceeds ${maxBytes} bytes: ${url}`);
+            }
+            yield chunk;
+          }
+        });
+      }
+      pipeline(...streams, file, (err) => {
         if (!err) {
           finish(null, { redirect: null });
           return;
@@ -313,10 +328,10 @@ function downloadHop(url, dest, loopback) {
   });
 }
 
-async function download(rawUrl, dest, loopback = false) {
+async function download(rawUrl, dest, loopback = false, maxBytes) {
   let url = loopback ? validateLoopbackUrl(rawUrl) : validateUrl(rawUrl);
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
-    const result = await downloadHop(url, dest, loopback);
+    const result = await downloadHop(url, dest, loopback, maxBytes);
     if (!result.redirect) return;
     if (redirects === MAX_REDIRECTS) throw new Error('Too many redirects');
     url = result.redirect;
@@ -695,7 +710,7 @@ async function verifyChecksum(archivePath, archiveName, source) {
   const url = `${source.base}/checksums.txt`;
   const tmpChecksums = archivePath + '.checksums';
   try {
-    await download(url, tmpChecksums, source.loopback);
+    await download(url, tmpChecksums, source.loopback, MAX_CHECKSUM_BYTES);
     const expected = parseExpectedChecksum(
       fs.readFileSync(tmpChecksums, 'utf-8'), archiveName,
     );
