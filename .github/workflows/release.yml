@@ -183,6 +183,8 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download only selected release containers
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -287,6 +289,7 @@ jobs:
 
       - name: Create tag
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         # Tag the DISPATCHED sha, not the checkout HEAD: the artifacts were
         # built from github.sha, and a commit pushed to main mid-run must not
@@ -298,10 +301,12 @@ jobs:
         # versions from pkg/go/v* tags only (without one, Go fetches the whole
         # repository, which is over its 500 MB module limit).
         run: |
+          # Use the step's token only for the two authenticated pushes.
+          push_git=(git -c credential.helper= -c "credential.${GITHUB_SERVER_URL}.helper=!gh auth git-credential")
           git tag -f "$VERSION" "$GITHUB_SHA"
-          git push origin "$VERSION" --force
+          "${push_git[@]}" push origin "$VERSION" --force
           git tag -f "pkg/go/$VERSION" "$GITHUB_SHA"
-          git push origin "pkg/go/$VERSION" --force
+          "${push_git[@]}" push origin "pkg/go/$VERSION" --force
 
       - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
