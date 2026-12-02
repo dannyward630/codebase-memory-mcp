@@ -270,6 +270,21 @@ test('a loopback download fetches from a local server and refuses its redirects'
     assert.equal(fs.existsSync(redirected), false);
   })));
 
+test('a bounded manifest download accepts the limit and removes partial output on excess', () =>
+  withScratch((root) => withLoopbackServer((request, response) => {
+    response.write(Buffer.alloc(64 * 1024, 32));
+    response.end(request.url === '/over/checksums.txt' ? ' ' : undefined);
+  }, async (origin) => {
+    const destination = path.join(root, 'checksums.txt');
+    await download(`${origin}/exact/checksums.txt`, destination, true, 64 * 1024);
+    assert.equal(fs.statSync(destination).size, 64 * 1024);
+    await assert.rejects(
+      download(`${origin}/over/checksums.txt`, destination, true, 64 * 1024),
+      /Download exceeds 65536 bytes/,
+    );
+    assert.equal(fs.existsSync(destination), false);
+  })));
+
 test('CBM_DOWNLOAD_URL follows install.sh: HTTPS or exact-loopback HTTP only', () => {
   const { version } = require('../package.json');
   const githubBase = `https://github.com/DeusData/codebase-memory-mcp/releases/download/v${version}`;

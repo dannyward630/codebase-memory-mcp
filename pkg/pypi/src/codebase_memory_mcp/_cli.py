@@ -18,6 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import Optional
 
 REPO = "DeusData/codebase-memory-mcp"
 _WINDOWS_BINARY_NAME = "codebase-memory-mcp.exe"
@@ -53,6 +54,8 @@ _CANDIDATE_TIMEOUT_SECONDS = 300
 # Entry-count guard for the archive namespace check. Keep in sync with the
 # Go wrapper (pkg/go/cmd/codebase-memory-mcp/main.go) and the npm wrapper.
 _MAX_ARCHIVE_MEMBERS = 64
+# Keep the checksum manifest bound in sync with the Go and npm wrappers.
+_MAX_CHECKSUM_BYTES = 64 * 1024
 _ARCHIVE_COPY_CHUNK_BYTES = 64 * 1024
 _REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
 _RUNTIME_LOCK_NAME = ".codebase-memory-mcp-runtime.lock"
@@ -142,7 +145,9 @@ def _validate_download_url(url: str, loopback: bool) -> None:
         _validate_url_scheme(url)
 
 
-def _download_file(url: str, dest: str, loopback: bool = False) -> None:
+def _download_file(
+    url: str, dest: str, loopback: bool = False, *, max_bytes: Optional[int] = None
+) -> None:
     """Download into dest: HTTPS with checked redirects, or one loopback hop."""
     opener = _LOOPBACK_OPENER if loopback else _HTTPS_OPENER
     current_url = url
@@ -175,6 +180,7 @@ def _download_file(url: str, dest: str, loopback: bool = False) -> None:
             deadline = time.monotonic() + _NETWORK_TIMEOUT_SECONDS
             try:
                 with open(dest, "wb") as out:
+                    received = 0
                     while True:
                         if time.monotonic() >= deadline:
                             raise TimeoutError(
@@ -183,6 +189,11 @@ def _download_file(url: str, dest: str, loopback: bool = False) -> None:
                         chunk = response.read(65536)
                         if not chunk:
                             return
+                        received += len(chunk)
+                        if max_bytes is not None and received > max_bytes:
+                            raise ValueError(
+                                f"download exceeds {max_bytes} bytes: {current_url}"
+                            )
                         out.write(chunk)
             except BaseException:
                 # Never leave a partial download behind for a later step to
@@ -414,7 +425,7 @@ def _verify_checksum(
         _validate_download_url(url, loopback)
         with tempfile.NamedTemporaryFile(suffix=".txt", delete=False) as tmp:
             tmp_path = tmp.name
-        _download_file(url, tmp_path, loopback)
+        _download_file(url, tmp_path, loopback, max_bytes=_MAX_CHECKSUM_BYTES)
         expected = None
         with open(tmp_path, encoding="utf-8") as f:
             for line in f:

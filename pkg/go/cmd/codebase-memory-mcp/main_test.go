@@ -275,6 +275,28 @@ func TestDownloadRefusesURLsOutsideTheirMode(t *testing.T) {
 	}
 }
 
+func TestFetchChecksumsBoundsManifest(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	checksum := digest + "  archive\n"
+	manifest := checksum + strings.Repeat(" ", maxChecksumBytes-len(checksum))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, manifest)
+		if r.URL.Path == "/over/checksums.txt" {
+			_, _ = io.WriteString(w, " ")
+		}
+	}))
+	defer server.Close()
+
+	got, err := fetchChecksums(server.URL+"/exact/checksums.txt", true)
+	if err != nil || got["archive"] != digest {
+		t.Fatalf("exact manifest = %v, %v", got, err)
+	}
+	got, err = fetchChecksums(server.URL+"/over/checksums.txt", true)
+	if got != nil || err == nil || !strings.Contains(err.Error(), "checksums.txt exceeds") {
+		t.Fatalf("oversized manifest = %v, %v", got, err)
+	}
+}
+
 func TestLoopbackDownloadBypassesProxiesAndRefusesRedirects(t *testing.T) {
 	transport, ok := loopbackClient.Transport.(*http.Transport)
 	if !ok || transport.Proxy != nil {
