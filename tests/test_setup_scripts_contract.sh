@@ -10,9 +10,9 @@
 # installer, so there is exactly ONE implementation of download + verify.
 #
 # Functional leg (macOS/Linux host): setup.sh runs against a loopback fixture
-# release built from a harmless stub "binary", in four variants. A correct
+# release built from a harmless stub "binary". A correct
 # checksums.txt installs (file mode and `curl | bash` pipe mode); a wrong
-# digest, a missing checksums.txt and a PATH without any hash tool each stop
+# digest, a missing or oversized checksums.txt and a PATH without a hash tool each stop
 # the script with a non-zero exit, nothing installed and the stub never run.
 # Everything lives in a scratch HOME under a private work directory; no real
 # release is ever downloaded or executed, and the network is unreachable for
@@ -147,7 +147,7 @@ trap cleanup EXIT
 
 FIXTURE="$WORK/fixture"
 STAGE="$WORK/stage"
-mkdir -p "$FIXTURE/good" "$FIXTURE/bad" "$FIXTURE/none" "$STAGE" "$WORK/tmp" \
+mkdir -p "$FIXTURE/good" "$FIXTURE/bad" "$FIXTURE/none" "$FIXTURE/oversized" "$STAGE" "$WORK/tmp" \
     "$WORK/cache" "$WORK/runtime" "$WORK/trace" "$WORK/cwd"
 
 # The fixture "binary": a stub that answers --version and performs the minimal
@@ -193,13 +193,16 @@ else
     DIGEST=$(shasum -a 256 "$STAGE/$ARCHIVE" | awk '{print $1}')
 fi
 
-for variant in good bad none; do
+for variant in good bad none oversized; do
     cp "$STAGE/$ARCHIVE" "$ROOT/install.sh" "$FIXTURE/$variant/"
 done
 printf '%s  %s\n' "$DIGEST" "$ARCHIVE" > "$FIXTURE/good/checksums.txt"
 WRONG_DIGEST=$(printf '%064d' 0)
 printf '%s  %s\n' "$WRONG_DIGEST" "$ARCHIVE" > "$FIXTURE/bad/checksums.txt"
 # "none" ships no checksums.txt at all.
+# A correctly formatted digest still does not make an oversized manifest usable.
+cp "$FIXTURE/good/checksums.txt" "$FIXTURE/oversized/checksums.txt"
+head -c 1048576 /dev/zero | tr '\000' ' ' >> "$FIXTURE/oversized/checksums.txt"
 
 # The server owns the ephemeral bind and prints its banner only after the
 # port is published; reading that banner from a FIFO is the readiness signal
@@ -321,6 +324,23 @@ echo "OK: wrong digest -> refused, nothing installed, stub never ran"
 run_setup none none pipe "$PATH"
 assert_refused "none" "could not download checksums.txt"
 echo "OK: missing checksums.txt -> refused, nothing installed, stub never ran"
+
+# Record how many bytes reached the staging file before the size check.
+# Checking only the refusal would also pass when the whole file is downloaded.
+mkdir "$WORK/measure"
+cat > "$WORK/measure/wc" <<'WC'
+#!/bin/sh
+set -eu
+count=$(command -p wc "$@")
+printf '%s\n' "$count" > "${CBM_SETUP_STUB_TRACE}.checksum-bytes"
+printf '%s\n' "$count"
+WC
+chmod +x "$WORK/measure/wc"
+run_setup oversized oversized pipe "$WORK/measure:$PATH"
+assert_refused "oversized" "checksums.txt exceeds the 1 MiB safety limit"
+[ "$(tr -d '[:space:]' < "$RUN_TRACE.checksum-bytes")" = "1048577" ] ||
+    { show_log; fail "oversized: staging must stop one byte beyond the limit"; }
+echo "OK: oversized checksums.txt -> bounded transfer, nothing installed, stub never ran"
 
 run_setup no-hash-tool good pipe "$WORK/tools"
 assert_refused "no-hash-tool" "sha256sum or shasum is required"
