@@ -549,13 +549,13 @@ jobs:
           # generated on a linux/amd64 python:3.12 image — see its header for
           # the exact regeneration command.
           #
-          # twine must stay >= 7 and hatchling is pinned in pyproject.toml:
-          # `python -m build` resolves its backend fresh in an isolated env, and
-          # a hatchling emitting Metadata-Version 2.5 against twine 6.2.0 is
-          # what broke the v0.10.1 publish.
-          python -m pip install --require-hashes -r requirements-publish.txt
-          python -m build
-          twine check dist/*
+          # Install the backend into the same clean environment as the frontend
+          # so build does not resolve a second, unhashed dependency set.
+          python -m venv "$RUNNER_TEMP/pypi-publish"
+          publish_python="$RUNNER_TEMP/pypi-publish/bin/python"
+          "$publish_python" -m pip install --require-hashes --only-binary=:all: -r requirements-publish.txt
+          PIP_NO_INDEX=1 "$publish_python" -m build --no-isolation
+          "$publish_python" -m twine check dist/*
 
       - name: Publish to PyPI
         working-directory: pkg/pypi
@@ -565,7 +565,8 @@ jobs:
         # --skip-existing: PyPI files are immutable like npm versions; a
         # re-run after partial success must treat already-uploaded files
         # as done, not as a fatal collision.
-        run: twine upload --non-interactive --skip-existing dist/*
+        run: |
+          "$RUNNER_TEMP/pypi-publish/bin/python" -m twine upload --non-interactive --skip-existing dist/*
 
   # ── 8b. Publish server.json to the official MCP Registry ──────
   # Runs after npm + PyPI so the registry can verify package ownership
