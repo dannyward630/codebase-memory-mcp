@@ -1534,6 +1534,9 @@ static uint64_t main_deadline_after(uint32_t timeout_ms) {
     return now_ms > UINT64_MAX - timeout_ms ? UINT64_MAX : now_ms + timeout_ms;
 }
 
+static const char main_runtime_relocation_hint[] =
+    " Set CBM_RUNTIME_DIR to an existing private directory under a trusted parent.";
+
 static cbm_daemon_ipc_endpoint_t *main_daemon_endpoint_new(void) {
     const char *runtime_parent = NULL;
 #ifdef CBM_ENABLE_TEST_SEAMS
@@ -2999,8 +3002,9 @@ int main(int argc, char **argv) {
             const char *why = cbm_daemon_ipc_validation_detail();
             (void)fprintf(
                 stderr,
-                "codebase-memory-mcp: secure CLI coordination could not be created (%s)%s%s\n",
-                coordination_failure, (why && why[0]) ? ": " : "", (why && why[0]) ? why : "");
+                "codebase-memory-mcp: secure CLI coordination could not be created (%s)%s%s%s\n",
+                coordination_failure, (why && why[0]) ? ": " : "", (why && why[0]) ? why : "",
+                !local_endpoint ? main_runtime_relocation_hint : "");
             goto local_cli_cleanup;
         }
         cbm_http_server_set_binary_path(local_executable);
@@ -3288,9 +3292,10 @@ int main(int argc, char **argv) {
          * closed with no explanation. Include the validation detail, which
          * names the directory and the rule that refused. */
         const char *why = cbm_daemon_ipc_validation_detail();
-        char message[CBM_DAEMON_CONFLICT_MESSAGE_SIZE];
-        (void)snprintf(message, sizeof(message), "secure daemon endpoint could not be created%s%s",
-                       (why && why[0]) ? ": " : "", (why && why[0]) ? why : "");
+        char message[MAIN_CLIENT_FAILURE_DETAIL_CAP];
+        (void)snprintf(
+            message, sizeof(message), "secure daemon endpoint could not be created%s%s%s",
+            (why && why[0]) ? ": " : "", (why && why[0]) ? why : "", main_runtime_relocation_hint);
         main_report_client_failure(role, message);
         return EXIT_FAILURE;
     }

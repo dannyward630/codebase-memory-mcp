@@ -648,8 +648,20 @@ if CBM_CACHE_DIR="$CFG_HOME" "$BINARY" config get totally_bogus_key >/dev/null 2
   echo "FAIL: config get of an unknown key exited 0"
   rm -rf "$CFG_HOME"; exit 1
 fi
+: > "$CFG_HOME/not-a-runtime-directory"
+CFG_BAD_PARENT="$CFG_HOME/not-a-runtime-directory"
+if command -v cygpath &>/dev/null; then
+  CFG_BAD_PARENT=$(cygpath -m "$CFG_BAD_PARENT")
+fi
+if CFG_RUNTIME_ERROR=$(CBM_CACHE_DIR="$CFG_HOME" CBM_RUNTIME_DIR="$CFG_BAD_PARENT" \
+    "$BINARY" config get auto_watch 2>&1) ||
+   ! grep -Fq 'Set CBM_RUNTIME_DIR to an existing private directory' <<<"$CFG_RUNTIME_ERROR"; then
+  echo "FAIL: config startup did not explain how to relocate its runtime"
+  echo "$CFG_RUNTIME_ERROR"
+  rm -rf "$CFG_HOME"; exit 1
+fi
 rm -rf "$CFG_HOME"
-echo "OK: config get returns defaults and errors on unknown keys"
+echo "OK: config get returns defaults, rejects unknown keys, and explains runtime relocation"
 
 echo "OK: search_graph found $TOTAL result(s) for 'compute'"
 
