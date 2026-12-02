@@ -4507,6 +4507,11 @@ TEST(tool_search_graph_query_honors_file_pattern_issue552) {
     char *inner = extract_text_content(resp);
     ASSERT_NOT_NULL(inner);
     ASSERT_NOT_NULL(strstr(inner, "search_mode: bm25"));
+    char generation[96];
+    ASSERT_EQ(cbm_store_generation(st, generation, sizeof(generation)), CBM_STORE_OK);
+    char generation_line[128];
+    snprintf(generation_line, sizeof(generation_line), "store_generation: %s", generation);
+    ASSERT_NOT_NULL(strstr(inner, generation_line));
     ASSERT_NOT_NULL(strstr(inner, "src/lib/status.c"));
     ASSERT_NULL(strstr(inner, "src/components/status.c"));
 

@@ -4416,7 +4416,8 @@ static void bm25_emit_metadata_json(yyjson_mut_doc *doc, yyjson_mut_val *root, i
 
 static char *bm25_render(const bm25_output_row_t *rows, int returned, int total, int offset,
                          bool candidate_window_saturated, bool tree_format, bool budget_hit,
-                         bool floor_exceeded, size_t max_output_bytes, const char *zero_hint) {
+                         bool floor_exceeded, size_t max_output_bytes, const char *zero_hint,
+                         const char *generation) {
     if (tree_format) {
         cbm_sb_t sb;
         cbm_sb_init(&sb);
@@ -4435,6 +4436,7 @@ static char *bm25_render(const bm25_output_row_t *rows, int returned, int total,
         }
         bm25_emit_metadata_tree(&sb, total, offset, returned, candidate_window_saturated,
                                 budget_hit, floor_exceeded, max_output_bytes, zero_hint);
+        cbm_tree_scalar_str(&sb, "store_generation", generation);
         return cbm_sb_finish(&sb);
     }
 
@@ -4462,6 +4464,7 @@ static char *bm25_render(const bm25_output_row_t *rows, int returned, int total,
     yyjson_mut_obj_add_val(doc, root, "rows", result_rows);
     bm25_emit_metadata_json(doc, root, total, offset, returned, candidate_window_saturated,
                             budget_hit, floor_exceeded, max_output_bytes, zero_hint);
+    yyjson_mut_obj_add_str(doc, root, "store_generation", generation);
     char *json = yy_doc_to_str(doc);
     yyjson_mut_doc_free(doc);
     return json;
@@ -4563,7 +4566,7 @@ static int bm25_count_candidates(sqlite3 *db, const bm25_filters_t *f, int inner
 static char *bm25_search(cbm_store_t *store, const char *project, const char *query,
                          const char *file_pattern, const char *label, const char *kind,
                          const char *ns, int limit, int offset, bool tree_format,
-                         size_t max_output_bytes) {
+                         size_t max_output_bytes, const char *generation) {
     sqlite3 *db = cbm_store_get_db(store);
     if (!db) {
         return NULL;
@@ -4708,7 +4711,7 @@ static char *bm25_search(cbm_store_t *store, const char *project, const char *qu
     char *payload = NULL;
     for (;;) {
         payload = bm25_render(rows, returned, total, offset, candidate_window_saturated,
-                              tree_format, budget_hit, false, max_output_bytes, zero_hint);
+                              tree_format, budget_hit, false, max_output_bytes, zero_hint, generation);
         if (!payload || strlen(payload) <= max_output_bytes || returned == 0) {
             break;
         }
@@ -4721,7 +4724,7 @@ static char *bm25_search(cbm_store_t *store, const char *project, const char *qu
     if (!payload || strlen(payload) > max_output_bytes || (row_count > 0 && returned == 0)) {
         free(payload);
         payload = bm25_render(rows, 0, total, offset, candidate_window_saturated, tree_format, true,
-                              row_count > 0, max_output_bytes, zero_hint);
+                              row_count > 0, max_output_bytes, zero_hint, generation);
     }
     cbm_free(CBM_MEM_CLASS_OTHER, zero_hint);
     bm25_output_rows_free(rows, row_count);
@@ -5454,7 +5457,7 @@ static char *sg_render_payload(bool json_format, const cbm_search_output_t *out,
                                const char *relationship, bool connected_requested, bool detail_ids,
                                const sg_semantic_page_t *semantic, bool semantic_only,
                                const char *diagnostic_hint, const sg_render_plan_t *plan,
-                               size_t max_output_bytes) {
+                               size_t max_output_bytes, const char *generation) {
     sg_render_plan_t meta_plan = *plan;
     int page_total = semantic_only ? semantic->total : out->total;
     int page_offset = semantic_only ? semantic->offset : offset;
@@ -5485,6 +5488,7 @@ static char *sg_render_payload(bool json_format, const cbm_search_output_t *out,
         sg_emit_paging_tree(&sb, page_total, page_offset, &meta_plan, requested_fields,
                             connected_requested, max_output_bytes, continuation_supported,
                             semantic_only && semantic->limit == 0);
+        cbm_tree_scalar_str(&sb, "store_generation", generation);
         return cbm_sb_finish(&sb);
     }
 
@@ -5513,6 +5517,7 @@ static char *sg_render_payload(bool json_format, const cbm_search_output_t *out,
     sg_emit_paging_json(doc, root, page_total, page_offset, &meta_plan, requested_fields,
                         connected_requested, max_output_bytes, continuation_supported,
                         semantic_only && semantic->limit == 0);
+    yyjson_mut_obj_add_str(doc, root, "store_generation", generation);
     char *json = yy_doc_to_str(doc);
     yyjson_mut_doc_free(doc);
     return json;
@@ -5520,7 +5525,7 @@ static char *sg_render_payload(bool json_format, const cbm_search_output_t *out,
 
 static char *sg_budget_floor(bool json_format, int total, int offset,
                              const sg_semantic_page_t *semantic, size_t max_output_bytes,
-                             bool semantic_only) {
+                             bool semantic_only, const char *generation) {
     sg_render_plan_t floor = {
         .returned = 0,
         .fields_returned = 0,
@@ -5540,6 +5545,7 @@ static char *sg_budget_floor(bool json_format, int total, int offset,
         }
         sg_emit_paging_tree(&sb, page_total, page_offset, &floor, 0, false, max_output_bytes, true,
                             semantic_only && semantic->limit == 0);
+        cbm_tree_scalar_str(&sb, "store_generation", generation);
         return cbm_sb_finish(&sb);
     }
     yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
@@ -5550,22 +5556,26 @@ static char *sg_budget_floor(bool json_format, int total, int offset,
     }
     sg_emit_paging_json(doc, root, page_total, page_offset, &floor, 0, false, max_output_bytes,
                         true, semantic_only && semantic->limit == 0);
+    yyjson_mut_obj_add_str(doc, root, "store_generation", generation);
     char *json = yy_doc_to_str(doc);
     yyjson_mut_doc_free(doc);
     return json;
 }
 
-static char *handle_search_graph(cbm_mcp_server_t *srv, const char *args) {
-    /* Inner phase split: every tool leaks the same ~4 MB per request, so the
-     * retainer is in what the handlers share -- store resolution or the query
-     * itself. These marks separate the two. */
-    cbm_mem_phase_mark("handler.args");
-    char *project = get_project_arg(args);
-    cbm_mem_phase_mark("handler.resolve_store");
-    cbm_store_t *store = resolve_store(srv, project);
-    cbm_mem_phase_mark("handler.body");
-    REQUIRE_STORE(store, project);
+static void mcp_discard_scope_store(cbm_mcp_server_t *srv, int status) {
+    if (status == CBM_STORE_SCOPE_DISCARD) {
+        if (srv->owns_store) {
+            cbm_store_close(srv->store);
+        }
+        srv->store = NULL;
+        free(srv->current_project);
+        srv->current_project = NULL;
+        srv->store_last_used = 0;
+    }
+}
 
+static char *search_graph_in_snapshot(cbm_store_t *store, char *project, const char *args,
+                                      const char *generation) {
     char *not_indexed = verify_project_indexed(store, project);
     if (not_indexed) {
         free(project);
@@ -5639,7 +5649,7 @@ static char *handle_search_graph(cbm_mcp_server_t *srv, const char *args) {
         const char *q_kind = mcp_string_arg_buf(args, "kind", q_kind_buf, sizeof(q_kind_buf));
         const char *q_ns = mcp_string_arg_buf(args, "namespace", q_ns_buf, sizeof(q_ns_buf));
         char *bm25_json = bm25_search(store, project, query, q_file_pattern, q_label, q_kind, q_ns,
-                                      limit, offset, !json_format, max_output_bytes);
+                                      limit, offset, !json_format, max_output_bytes, generation);
         free(q_file_pattern);
         free(q_label);
         if (bm25_json) {
@@ -5784,7 +5794,7 @@ static char *handle_search_graph(cbm_mcp_server_t *srv, const char *args) {
         payload =
             sg_render_payload(json_format, &out, offset, fields, requested_fields, store,
                               relationship, !detail_ids && include_connected, detail_ids, &semantic,
-                              semantic_only, diagnostic_hint, &plan, max_output_bytes);
+                              semantic_only, diagnostic_hint, &plan, max_output_bytes, generation);
         if (!payload || strlen(payload) <= max_output_bytes) {
             break;
         }
@@ -5816,7 +5826,7 @@ static char *handle_search_graph(cbm_mcp_server_t *srv, const char *args) {
         (identity_available && plan.budget_hit && !identity_returned)) {
         free(payload);
         payload = sg_budget_floor(json_format, out.total, offset, &semantic, max_output_bytes,
-                                  semantic_only);
+                                  semantic_only, generation);
     }
 
     if (vcount > 0) {
@@ -5837,6 +5847,45 @@ static char *handle_search_graph(cbm_mcp_server_t *srv, const char *args) {
                        ? cbm_mcp_text_result(search_error, true)
                        : cbm_mcp_text_result(payload ? payload : "out of memory", payload == NULL);
     free(payload);
+    return result;
+}
+
+static char *handle_search_graph(cbm_mcp_server_t *srv, const char *args) {
+    /* Inner phase split: every tool leaks the same ~4 MB per request, so the
+     * retainer is in what the handlers share -- store resolution or the query
+     * itself. These marks separate the two. */
+    cbm_mem_phase_mark("handler.args");
+    char *project = get_project_arg(args);
+    cbm_mem_phase_mark("handler.resolve_store");
+    cbm_store_t *store = resolve_store(srv, project);
+    cbm_mem_phase_mark("handler.body");
+    REQUIRE_STORE(store, project);
+
+    cbm_store_read_scope_t *scope = NULL;
+    int status = cbm_store_read_scope_open(store, NULL, NULL, &scope);
+    if (status != CBM_STORE_OK) {
+        mcp_discard_scope_store(srv, status);
+        free(project);
+        return cbm_mcp_text_result("index_snapshot_error: cannot open a stable graph read", true);
+    }
+
+    char generation[96];
+    char *result;
+    if (cbm_store_generation(store, generation, sizeof(generation)) == CBM_STORE_OK) {
+        /* Result enrichment may still read the graph during serialization. */
+        result = search_graph_in_snapshot(store, project, args, generation);
+    } else {
+        free(project);
+        result = cbm_mcp_text_result(
+            "index_metadata_error: generation metadata is unreadable; reindex before searching",
+            true);
+    }
+    status = cbm_store_read_scope_close(scope);
+    if (status != CBM_STORE_OK) {
+        mcp_discard_scope_store(srv, status);
+        free(result);
+        return cbm_mcp_text_result("index_snapshot_error: stable graph read failed", true);
+    }
     return result;
 }
 
@@ -6313,18 +6362,6 @@ static char *query_graph_budget_floor_text(const cbm_cypher_result_t *result, in
     return cbm_sb_finish(&sb);
 }
 
-static void query_graph_discard_scope_store(cbm_mcp_server_t *srv, int status) {
-    if (status == CBM_STORE_SCOPE_DISCARD) {
-        if (srv->owns_store) {
-            cbm_store_close(srv->store);
-        }
-        srv->store = NULL;
-        free(srv->current_project);
-        srv->current_project = NULL;
-        srv->store_last_used = 0;
-    }
-}
-
 static char *handle_query_graph(cbm_mcp_server_t *srv, const char *args) {
     char *query = cbm_mcp_get_string_arg(args, "query");
     char *project = get_project_arg(args);
@@ -6373,7 +6410,7 @@ static char *handle_query_graph(cbm_mcp_server_t *srv, const char *args) {
     cbm_store_read_scope_t *scope = NULL;
     int snapshot_status = cbm_store_read_scope_open(store, NULL, NULL, &scope);
     if (snapshot_status != CBM_STORE_OK) {
-        query_graph_discard_scope_store(srv, snapshot_status);
+        mcp_discard_scope_store(srv, snapshot_status);
         free(cursor_arg);
         free(project);
         free(query);
@@ -6439,7 +6476,7 @@ static char *handle_query_graph(cbm_mcp_server_t *srv, const char *args) {
 finish_read:
     snapshot_status = cbm_store_read_scope_close(scope);
     if (snapshot_status != CBM_STORE_OK) {
-        query_graph_discard_scope_store(srv, snapshot_status);
+        mcp_discard_scope_store(srv, snapshot_status);
         free(read_error);
         read_error = cbm_mcp_text_result("index_snapshot_error: stable graph read failed", true);
     }
@@ -22370,7 +22407,7 @@ static char *dispatch_tool(cbm_mcp_server_t *srv, const char *tool_name, const c
  * across a long scan or a git subprocess (search_code, index_status). */
 static bool mcp_tool_reads_in_batch(const char *tool_name) {
     static const char *const batched[] = {
-        "trace_path",      "trace_call_path",      "search_graph",
+        "trace_path",       "trace_call_path",
         "get_architecture", "get_graph_schema",     "get_code_snippet", "get_file_outline",
         "compare_graphs",   "check_index_coverage",
     };
