@@ -16467,6 +16467,9 @@ static char *assemble_search_output_toon(search_result_t *sr, int sr_count, grep
                             "search was slow; narrow file_pattern/path_filter or use a more "
                             "specific pattern");
     }
+    /* Graph enrichment supplies identities, but the matches come from a live scan. */
+    cbm_tree_scalar_str(&sb, "source_origin", "working_tree");
+    cbm_tree_scalar_bool(&sb, "content_verified", false);
     return cbm_sb_finish(&sb);
 }
 
@@ -16483,6 +16486,8 @@ static char *assemble_search_output(
     yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *root_obj = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root_obj);
+    yyjson_mut_obj_add_str(doc, root_obj, "source_origin", "working_tree");
+    yyjson_mut_obj_add_bool(doc, root_obj, "content_verified", false);
 
     if (mode == MODE_FILES) {
         yyjson_mut_val *files = build_dedup_files_array(doc, sr, result_start, output_count, raw,
@@ -16815,6 +16820,8 @@ static char *search_budget_floor(int sr_count, int raw_count, int gm_count, int 
     if (!json_format) {
         cbm_sb_t sb;
         cbm_sb_init(&sb);
+        cbm_tree_scalar_str(&sb, "source_origin", "working_tree");
+        cbm_tree_scalar_bool(&sb, "content_verified", false);
         cbm_tree_scalar_int(&sb, "total_results", sr_count);
         cbm_tree_scalar_int(&sb, "raw_match_count", raw_count);
         cbm_tree_scalar_int(&sb, "result_offset", result_start);
@@ -16850,6 +16857,8 @@ static char *search_budget_floor(int sr_count, int raw_count, int gm_count, int 
     yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *root = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root);
+    yyjson_mut_obj_add_str(doc, root, "source_origin", "working_tree");
+    yyjson_mut_obj_add_bool(doc, root, "content_verified", false);
     yyjson_mut_obj_add_int(doc, root, "total_results", sr_count);
     yyjson_mut_obj_add_int(doc, root, "raw_match_count", raw_count);
     yyjson_mut_obj_add_int(doc, root, "result_offset", result_start);

@@ -13074,6 +13074,14 @@ TEST(search_code_preserves_valid_utf8_source) {
 
     free(inner);
     free(response);
+    response = cbm_mcp_handle_tool(srv, "search_code",
+                                   "{\"pattern\":\"unicode_needle\",\"project\":\"search-utf8\"}");
+    inner = extract_text_content(response);
+    ASSERT_NOT_NULL(inner);
+    ASSERT_NOT_NULL(strstr(inner, "source_origin: working_tree"));
+    ASSERT_NOT_NULL(strstr(inner, "content_verified: false"));
+    free(inner);
+    free(response);
     cbm_mcp_server_free(srv);
     cbm_unlink(src_path);
     cbm_rmdir(tmp);
@@ -14506,7 +14514,10 @@ TEST(search_code_raw_match_preserves_utf8_content) {
     ASSERT_NOT_NULL(inner);
     yyjson_doc *doc = yyjson_read(inner, strlen(inner), 0);
     ASSERT_NOT_NULL(doc);
-    yyjson_val *raw_obj = yyjson_obj_get(yyjson_doc_get_root(doc), "raw_matches");
+    yyjson_val *root = yyjson_doc_get_root(doc);
+    ASSERT_STR_EQ(yyjson_get_str(yyjson_obj_get(root, "source_origin")), "working_tree");
+    ASSERT_TRUE(yyjson_is_false(yyjson_obj_get(root, "content_verified")));
+    yyjson_val *raw_obj = yyjson_obj_get(root, "raw_matches");
     ASSERT_NOT_NULL(raw_obj);
     yyjson_val *raw_rows = yyjson_obj_get(raw_obj, "rows");
     ASSERT_NOT_NULL(raw_rows);
