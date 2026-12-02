@@ -3,16 +3,16 @@
 ## Source pin
 
 - Upstream: <https://github.com/microsoft/mimalloc>
-- Tag: `v3.5.3` (annotated tag object `deac3dcf5f0614884013d411a5c07e16bec96c9f`)
-- Commit: `d4881d338125e1cb7c47ba4cfb398d6f7c0c8d45`
-  (tree `fbc4e8f72287d127c079ada5ede870b7d63e55f5`)
+- Tag: `v3.7.1` (annotated tag object `7bb4a87824481ee02f068b344488121f062216f0`)
+- Commit: `1c842769cd1ef35f044f659804806505b58f0b48`
+  (tree `72360a7e7beef1ce3bd854b8c11ea2ccea7efeb8`)
 - Vendored: `LICENSE`, every file under `include/` and every file under `src/`.
   Nothing else (no build files, tests or docs).
 
-v3.5.3 is upstream's latest published release at the time of the pin
-(GitHub release of 2026-09-17, on the `main3` branch).
+v3.7.1 is upstream's latest published release at the time of the pin
+(GitHub release of 2026-11-24, on the `main3` branch).
 
-v3.5.3 contains upstream commit `b2226c195fe884223f6d6f68ea52df476e57e5c2`
+v3.7.1 contains upstream commit `b2226c195fe884223f6d6f68ea52df476e57e5c2`
 (mimalloc #1341, first released in v3.4.4): `free(NULL)` must work before the
 allocator is initialized. With 3.3.2's release build, glibc 2.44's
 `newlocale()` freed NULL during libstdc++ start-up, before mimalloc's
@@ -27,9 +27,9 @@ Re-check from a fresh bare clone (nothing in it is built or run):
 
 ```sh
 git clone --bare https://github.com/microsoft/mimalloc.git /tmp/mimalloc.git
-git --git-dir=/tmp/mimalloc.git rev-parse 'v3.5.3^{commit}'   # d4881d33...
-for f in $(git --git-dir=/tmp/mimalloc.git ls-tree -r --name-only v3.5.3 -- LICENSE include src); do
-  [ "$(git --git-dir=/tmp/mimalloc.git rev-parse "v3.5.3:$f")" = \
+git --git-dir=/tmp/mimalloc.git rev-parse 'v3.7.1^{commit}'   # 1c842769...
+for f in $(git --git-dir=/tmp/mimalloc.git ls-tree -r --name-only v3.7.1 -- LICENSE include src); do
+  [ "$(git --git-dir=/tmp/mimalloc.git rev-parse "v3.7.1:$f")" = \
     "$(git hash-object "vendored/mimalloc/$f")" ] || echo "differs: $f"
 done
 ```
@@ -45,10 +45,10 @@ Each patch is pinned by a check that fails when the patch is dropped.
 ### 1. macOS decommit always recommits: `src/prim/unix/prim.c`
 
 In `_mi_prim_decommit`, macOS takes the recommit path that upstream reserves for
-`MI_DEBUG` / `MI_SECURE>2` builds, so a purged range is not re-accounted as a
+`MI_DEBUG` / `MI_SECURE>=4` builds, so a purged range is not re-accounted as a
 whole by `MADV_FREE_REUSE` when the arena reuses it. This cut the indexer's peak
-`phys_footprint` substantially (measurements in the inline comment and in commit
-63fb7b3d; re-measured on v3.5.3 when this pin was taken). Linux and Windows keep
+`phys_footprint` substantially (measurements on the previous allocator series in commit
+63fb7b3d and in the v3.5.3 vendor patch). Linux and Windows keep
 upstream's behaviour.
 
 Pinned by: the decommit fixture in `tests/test_prod_allocator_contract.sh`
@@ -71,6 +71,10 @@ leaves out mimalloc's allocation-sampling profiler (on by default since 3.5.2)
 and its sample countdown on the allocation path. Pinned by: the banner fixture
 in `tests/test_prod_allocator_contract.sh` (a profiling build prints a
 `profiling` line). The test build keeps upstream's default.
+
+Windows production builds use upstream's default CRT/TLS initialization. The
+previous `MI_MINGW_UCRT64` define is no longer used by upstream. Windows test
+builds retain the explicit FLS initialization setting.
 
 ## Dropped patches
 
