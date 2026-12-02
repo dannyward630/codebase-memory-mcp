@@ -51,7 +51,8 @@ if (-not $BaseUri -or -not $BaseUri.IsAbsoluteUri -or
 
 function Invoke-CbmDownload {
     param([Parameter(Mandatory=$true)][string]$Url,
-          [Parameter(Mandatory=$true)][string]$OutFile)
+          [Parameter(Mandatory=$true)][string]$OutFile,
+          [int]$MaxBytes = 0)
 
     $current = [Uri]$Url
     $handler = New-Object System.Net.Http.HttpClientHandler
@@ -89,7 +90,24 @@ function Invoke-CbmDownload {
                         $OutFile, [System.IO.FileMode]::Create,
                         [System.IO.FileAccess]::Write,
                         [System.IO.FileShare]::None)
-                    try { $input.CopyTo($output) } finally { $output.Dispose() }
+                    try {
+                        if ($MaxBytes -eq 0) {
+                            $input.CopyTo($output)
+                        } else {
+                            $buffer = New-Object byte[] 65536
+                            $remaining = $MaxBytes
+                            while ($true) {
+                                # Read at most one byte beyond the limit to detect overflow.
+                                $count = $input.Read($buffer, 0, [Math]::Min($buffer.Length, $remaining + 1))
+                                if ($count -eq 0) { break }
+                                if ($count -gt $remaining) {
+                                    throw "download exceeds the $MaxBytes-byte safety limit: $current"
+                                }
+                                $output.Write($buffer, 0, $count)
+                                $remaining -= $count
+                            }
+                        }
+                    } finally { $output.Dispose() }
                 } finally { $input.Dispose() }
                 return
             } finally { $response.Dispose() }
@@ -241,11 +259,8 @@ try {
 # a candidate that was not positively matched to the published release digest.
 $ChecksumUrl = "$BaseUrl/checksums.txt"
 try {
-    Invoke-CbmDownload -Url $ChecksumUrl -OutFile "$TmpDir\checksums.txt"
     $checksumPath = "$TmpDir\checksums.txt"
-    if ((Get-Item -LiteralPath $checksumPath).Length -gt 1048576) {
-        throw "checksums.txt exceeds the 1 MiB safety limit"
-    }
+    Invoke-CbmDownload -Url $ChecksumUrl -OutFile $checksumPath -MaxBytes 1048576
     $checksumLines = @(Get-Content -LiteralPath $checksumPath | Where-Object {
         $parts = $_ -split '\s+'
         $parts.Count -ge 2 -and $parts[1].TrimStart('*') -eq $Archive
