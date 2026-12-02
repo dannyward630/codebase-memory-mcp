@@ -220,7 +220,7 @@ These environment variables affect runtime behavior:
 
 | Variable | Default | Description |
 |---|---|---|
-| `CBM_ALLOWED_ROOT` | *(unset)* | Confine `index_repository` to paths within this directory. When set, a `repo_path` that resolves (after symlink / `..` resolution) outside this root is refused, and the same check now applies to the graph UI's `POST /api/index` route rather than only to the MCP tool. Unset imposes no *containment* restriction — but see the always-on limits below, which apply whether or not this is set. Useful when the server may be driven by an untrusted caller, e.g. agentic or multi-tenant deployments. |
+| `CBM_ALLOWED_ROOT` | *(unset)* | Confine indexing to paths that resolve within this directory. The boundary applies to MCP `index_repository`, the graph UI's `POST /api/index`, and automatic indexing and watcher registration when an MCP session starts. Built-in workspace checks also apply when this variable is unset. |
 | `CBM_CACHE_DIR` | `~/.cache/codebase-memory-mcp` | Override the cache directory used for indexes, `_config.db`, and UI `config.json`. |
 | `CBM_DIAGNOSTICS` | `false` | Enable periodic `snapshot.json` and retained `trajectory.ndjson` below a fresh owner-private directory in the system temp directory. The daemon records the randomized paths in the `diagnostics.start` discovery record (a single JSON line) in `${CBM_CACHE_DIR}/logs/cbm-daemon.log`; that one record is emitted even when `CBM_LOG_LEVEL` suppresses ordinary logging, so the paths always remain discoverable. |
 | `CBM_DOWNLOAD_URL` | GitHub releases | Override the update download URL. |
@@ -293,6 +293,14 @@ root because they are too broad or too sensitive to index as a unit:
 - your home directory itself (directories *below* it are fine);
 - a credential directory at any depth — `.ssh`, `.aws`, `.gnupg`, `.kube`,
   `.docker`, `.netrc`, `.git-credentials`, `.password-store`, macOS `Keychains`.
+
+An MCP client can start with a working directory that belongs to the operating
+system rather than the project. On Windows, for example, automatic indexing
+of `C:\Windows\System32` is refused by default. The session-start check runs
+before file discovery or watcher registration for that root,
+including when a project index already exists. For a normal project, start the
+client in the project directory or have it send that directory as its workspace
+root. A boundary refusal does not delete an existing index.
 
 A single top-level directory can still be indexed as one root on purpose, for
 example a container or build machine that keeps its project in `/work`, `/app` or
