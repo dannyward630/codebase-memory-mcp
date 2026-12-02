@@ -477,6 +477,8 @@ jobs:
       id-token: write   # for npm provenance
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # The packaged versions MUST match the dispatched release version —
       # the 0.8.0 release failed here because pkg/npm still carried the
@@ -601,6 +603,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Sync server.json version to the released package
         env:
@@ -677,6 +681,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Legacy ui-* aliases so 0.9.x updaters stop 404ing (#1538). Runs after
       # verify: aliases contain the same selected executable bytes already
