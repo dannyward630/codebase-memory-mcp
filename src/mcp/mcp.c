@@ -7640,11 +7640,8 @@ static const char *coverage_recommended_action(const char *status, const char *f
     return "read_source_and_reindex";
 }
 
-static char *handle_check_index_coverage(cbm_mcp_server_t *srv, const char *args) {
-    char *project = get_project_arg(args);
-    cbm_store_t *store = resolve_store(srv, project);
-    REQUIRE_STORE(store, project);
-
+static char *coverage_in_snapshot(cbm_store_t *store, char *project, const char *args,
+                                  const char *generation) {
     yyjson_doc *adoc = yyjson_read(args, strlen(args), 0);
     yyjson_val *aroot = adoc ? yyjson_doc_get_root(adoc) : NULL;
     yyjson_val *paths = aroot ? yyjson_obj_get(aroot, "paths") : NULL;
@@ -7711,7 +7708,7 @@ static char *handle_check_index_coverage(cbm_mcp_server_t *srv, const char *args
     yyjson_mut_obj_add_int(doc, meta_obj, "coverage_version",
                            have_meta ? meta.coverage_version : 0);
     yyjson_mut_obj_add_bool(doc, meta_obj, "generation_matches", generation_matches);
-    mcp_add_store_generation(doc, meta_obj, store);
+    yyjson_mut_obj_add_str(doc, meta_obj, "store_generation", generation);
     yyjson_mut_obj_add_val(doc, root, "metadata", meta_obj);
 
     yyjson_mut_val *path_results = yyjson_mut_arr(doc);
@@ -7888,6 +7885,38 @@ static char *handle_check_index_coverage(cbm_mcp_server_t *srv, const char *args
     free(project);
     char *result = mcp_result_from_json(args, json);
     free(json);
+    return result;
+}
+
+static char *handle_check_index_coverage(cbm_mcp_server_t *srv, const char *args) {
+    char *project = get_project_arg(args);
+    cbm_store_t *store = resolve_store(srv, project);
+    REQUIRE_STORE(store, project);
+
+    cbm_store_read_scope_t *scope = NULL;
+    int status = cbm_store_read_scope_open(store, NULL, NULL, &scope);
+    if (status != CBM_STORE_OK) {
+        mcp_discard_scope_store(srv, status);
+        free(project);
+        return cbm_mcp_text_result("index_snapshot_error: cannot open a stable coverage read", true);
+    }
+
+    char generation[96];
+    char *result;
+    if (cbm_store_generation(store, generation, sizeof(generation)) == CBM_STORE_OK) {
+        result = coverage_in_snapshot(store, project, args, generation);
+    } else {
+        free(project);
+        result = cbm_mcp_text_result(
+            "index_metadata_error: generation metadata is unreadable; reindex before checking coverage",
+            true);
+    }
+    status = cbm_store_read_scope_close(scope);
+    if (status != CBM_STORE_OK) {
+        mcp_discard_scope_store(srv, status);
+        free(result);
+        return cbm_mcp_text_result("index_snapshot_error: stable coverage read failed", true);
+    }
     return result;
 }
 
@@ -22409,7 +22438,7 @@ static bool mcp_tool_reads_in_batch(const char *tool_name) {
     static const char *const batched[] = {
         "trace_path",       "trace_call_path",
         "get_architecture", "get_graph_schema",     "get_code_snippet", "get_file_outline",
-        "compare_graphs",   "check_index_coverage",
+        "compare_graphs",
     };
     for (size_t i = 0; tool_name && i < sizeof(batched) / sizeof(batched[0]); i++) {
         if (strcmp(tool_name, batched[i]) == 0) {

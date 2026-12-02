@@ -8134,6 +8134,38 @@ TEST(tool_responses_carry_store_generation_issue2585) {
     PASS();
 }
 
+TEST(tool_check_index_coverage_respects_existing_store_transaction) {
+    char tmp[256];
+    cbm_mcp_server_t *srv = setup_snippet_server(tmp, sizeof(tmp));
+    ASSERT_NOT_NULL(srv);
+    cbm_store_t *store = cbm_mcp_server_store(srv);
+    ASSERT_NOT_NULL(store);
+    ASSERT_EQ(write_coverage_meta(store, "coverage-run", "complete"), CBM_STORE_OK);
+
+    ASSERT_EQ(cbm_store_begin(store), CBM_STORE_OK);
+    char *response = cbm_mcp_handle_tool(
+        srv, "check_index_coverage", "{\"project\":\"test-project\",\"paths\":[\"main.go\"]}");
+    ASSERT_NOT_NULL(response);
+    char *inner = extract_text_content(response);
+    ASSERT_NOT_NULL(inner);
+    ASSERT_NOT_NULL(strstr(inner, "index_snapshot_error"));
+    free(inner);
+    free(response);
+    ASSERT_EQ(cbm_store_rollback(store), CBM_STORE_OK);
+
+    yyjson_doc *doc = NULL;
+    ASSERT_NOT_NULL(coverage_first_path(srv, &doc, &inner));
+    yyjson_val *metadata = yyjson_obj_get(yyjson_doc_get_root(doc), "metadata");
+    char generation[96];
+    ASSERT_EQ(cbm_store_generation(store, generation, sizeof(generation)), CBM_STORE_OK);
+    ASSERT_STR_EQ(yyjson_get_str(yyjson_obj_get(metadata, "store_generation")), generation);
+    yyjson_doc_free(doc);
+    free(inner);
+    cbm_mcp_server_free(srv);
+    cleanup_snippet_dir(tmp);
+    PASS();
+}
+
 TEST(tool_check_index_coverage_surfaces_lookup_errors) {
     char tmp[256];
     cbm_mcp_server_t *srv = setup_snippet_server(tmp, sizeof(tmp));
@@ -28969,6 +29001,7 @@ SUITE(mcp) {
     RUN_TEST(tool_get_code_snippet_serves_the_bytes_it_verified_issue2585);
 #endif
     RUN_TEST(tool_responses_carry_store_generation_issue2585);
+    RUN_TEST(tool_check_index_coverage_respects_existing_store_transaction);
     RUN_TEST(tool_check_index_coverage_surfaces_lookup_errors);
     RUN_TEST(tool_index_status_includes_git_metadata);
     RUN_TEST(tool_index_status_fails_closed_without_indexed_checkout_identity);
