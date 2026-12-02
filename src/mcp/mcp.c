@@ -6166,6 +6166,7 @@ static char *query_graph_tree_response_text(const cbm_cypher_result_t *result, i
     cbm_sb_init(&sb);
     cbm_sb_append(&sb, rows_text);
     free(rows_text);
+    cbm_tree_scalar_str(&sb, "store_generation", cursor_context->generation);
     cbm_tree_scalar_int(&sb, "returned", row_count);
     cbm_tree_scalar_int(&sb, "total", result->row_count);
     cbm_tree_scalar_str(&sb, "total_relation", exact_total ? "eq" : "gte");
@@ -6224,6 +6225,7 @@ static char *query_graph_json_response_text(const cbm_cypher_result_t *result, i
         yyjson_mut_arr_add_val(rows, row);
     }
     yyjson_mut_obj_add_val(doc, root, "rows", rows);
+    yyjson_mut_obj_add_str(doc, root, "store_generation", cursor_context->generation);
     yyjson_mut_obj_add_int(doc, root, "returned", row_count);
     yyjson_mut_obj_add_int(doc, root, "total", result->row_count);
     yyjson_mut_obj_add_str(doc, root, "total_relation", exact_total ? "eq" : "gte");
@@ -6265,7 +6267,7 @@ static char *query_graph_json_response_text(const cbm_cypher_result_t *result, i
  * small, explicit recovery envelope and let the caller raise the budget to
  * retrieve the exact columns and first row. */
 static char *query_graph_budget_floor_text(const cbm_cypher_result_t *result, int row_offset,
-                                           bool exact_total, bool json_format) {
+                                           bool exact_total, bool json_format, const char *generation) {
     if (json_format) {
         yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
         yyjson_mut_val *root = yyjson_mut_obj(doc);
@@ -6273,6 +6275,7 @@ static char *query_graph_budget_floor_text(const cbm_cypher_result_t *result, in
         yyjson_mut_obj_add_val(doc, root, "columns", yyjson_mut_arr(doc));
         yyjson_mut_obj_add_val(doc, root, "rows", yyjson_mut_arr(doc));
         yyjson_mut_obj_add_bool(doc, root, "columns_omitted", true);
+        yyjson_mut_obj_add_str(doc, root, "store_generation", generation);
         yyjson_mut_obj_add_int(doc, root, "returned", 0);
         yyjson_mut_obj_add_int(doc, root, "total", result->row_count);
         yyjson_mut_obj_add_str(doc, root, "total_relation", exact_total ? "eq" : "gte");
@@ -6294,6 +6297,7 @@ static char *query_graph_budget_floor_text(const cbm_cypher_result_t *result, in
     cbm_sb_init(&sb);
     cbm_tree_scalar_int(&sb, "rows", 0);
     cbm_tree_scalar_bool(&sb, "columns_omitted", true);
+    cbm_tree_scalar_str(&sb, "store_generation", generation);
     cbm_tree_scalar_int(&sb, "returned", 0);
     cbm_tree_scalar_int(&sb, "total", result->row_count);
     cbm_tree_scalar_str(&sb, "total_relation", exact_total ? "eq" : "gte");
@@ -6307,6 +6311,18 @@ static char *query_graph_budget_floor_text(const cbm_cypher_result_t *result, in
                         "Column metadata or first row exceeds output budget; raise "
                         "max_output_tokens.");
     return cbm_sb_finish(&sb);
+}
+
+static void query_graph_discard_scope_store(cbm_mcp_server_t *srv, int status) {
+    if (status == CBM_STORE_SCOPE_DISCARD) {
+        if (srv->owns_store) {
+            cbm_store_close(srv->store);
+        }
+        srv->store = NULL;
+        free(srv->current_project);
+        srv->current_project = NULL;
+        srv->store_last_used = 0;
+    }
 }
 
 static char *handle_query_graph(cbm_mcp_server_t *srv, const char *args) {
@@ -6354,12 +6370,24 @@ static char *handle_query_graph(cbm_mcp_server_t *srv, const char *args) {
         return _res;
     }
 
-    char *not_indexed = verify_project_indexed(store, project);
-    if (not_indexed) {
+    cbm_store_read_scope_t *scope = NULL;
+    int snapshot_status = cbm_store_read_scope_open(store, NULL, NULL, &scope);
+    if (snapshot_status != CBM_STORE_OK) {
+        query_graph_discard_scope_store(srv, snapshot_status);
         free(cursor_arg);
         free(project);
         free(query);
-        return not_indexed;
+        return cbm_mcp_text_result("index_snapshot_error: cannot open a stable graph read", true);
+    }
+
+    cbm_cypher_result_t result = {0};
+    char *read_error = verify_project_indexed(store, project);
+    char generation[QUERY_GRAPH_GENERATION_CAP] = "";
+    query_graph_cursor_t cursor = {0};
+    uint64_t params_hash = 0;
+    bool read_failed = true;
+    if (read_error) {
+        goto finish_read;
     }
 
     char covproj[CBM_SZ_512];
@@ -6369,64 +6397,58 @@ static char *handle_query_graph(cbm_mcp_server_t *srv, const char *args) {
         cypher_project = covproj;
     }
 
-    char generation[QUERY_GRAPH_GENERATION_CAP] = "";
-    int generation_rc = cbm_store_generation(store, generation, sizeof(generation));
-    if (generation_rc != CBM_STORE_OK) {
-        free(cursor_arg);
-        free(project);
-        free(query);
-        return cbm_mcp_text_result(
+    if (cbm_store_generation(store, generation, sizeof(generation)) != CBM_STORE_OK) {
+        read_error = cbm_mcp_text_result(
             "index_metadata_error: generation metadata is unreadable; reindex before querying",
             true);
+        goto finish_read;
     }
-    bool generation_available = generation[0] != '\0';
     const char *effective_project = project ? project : srv->current_project;
-    uint64_t params_hash =
-        query_graph_params_hash(effective_project, query, missed_graph ? "missed" : "code");
-    query_graph_cursor_t cursor = {0};
+    params_hash = query_graph_params_hash(effective_project, query, missed_graph ? "missed" : "code");
     if (cursor_arg) {
         if (requested_offset != 0) {
-            free(cursor_arg);
-            free(project);
-            free(query);
-            return cbm_mcp_text_result(
+            read_error = cbm_mcp_text_result(
                 "invalid_params: cursor cannot be combined with a nonzero offset", true);
+            goto finish_read;
         }
-        if (!generation_available || strcmp(generation, "legacy") == 0) {
-            free(cursor_arg);
-            free(project);
-            free(query);
-            return cbm_mcp_text_result(
+        if (!generation[0] || strcmp(generation, "legacy") == 0) {
+            read_error = cbm_mcp_text_result(
                 "cursor_unsupported: this index predates generation tracking; reindex before "
                 "using snapshot pagination",
                 true);
+            goto finish_read;
         }
         const char *cursor_error =
             query_graph_cursor_decode(cursor_arg, generation, params_hash, &cursor);
         if (cursor_error) {
-            free(cursor_arg);
-            free(project);
-            free(query);
-            return cbm_mcp_text_result(cursor_error, true);
+            read_error = cbm_mcp_text_result(cursor_error, true);
+            goto finish_read;
         }
         row_offset = cursor.offset;
     }
 
-    cbm_cypher_result_t result = {0};
-    /* `max_rows` is a presentation budget, never an evaluation budget.
-     * Executing at visible_limit+1 corrupts ORDER BY, DISTINCT, aggregation,
-     * and SKIP semantics before serialization gets a chance to trim rows.
-     * Zero preserves the engine's established 100k safety ceiling. */
-    int rc = cbm_cypher_execute(store, query, cypher_project, 0, &result);
+    /* max_rows is a presentation budget. Evaluating at that limit would
+     * change ORDER BY, DISTINCT, aggregation, and SKIP semantics. */
+    if (cbm_cypher_execute(store, query, cypher_project, 0, &result) < 0) {
+        read_error = cbm_mcp_text_result(
+            result.error ? result.error : "query execution failed", true);
+    } else {
+        read_failed = false;
+    }
 
-    if (rc < 0) {
-        char *err_msg = result.error ? result.error : "query execution failed";
-        char *resp = cbm_mcp_text_result(err_msg, true);
+finish_read:
+    snapshot_status = cbm_store_read_scope_close(scope);
+    if (snapshot_status != CBM_STORE_OK) {
+        query_graph_discard_scope_store(srv, snapshot_status);
+        free(read_error);
+        read_error = cbm_mcp_text_result("index_snapshot_error: stable graph read failed", true);
+    }
+    if (read_failed || snapshot_status != CBM_STORE_OK) {
         cbm_cypher_result_free(&result);
         free(cursor_arg);
         free(query);
         free(project);
-        return resp;
+        return read_error;
     }
 
     char result_digest[CBM_SHA256_HEX_LEN + 1];
@@ -6447,7 +6469,7 @@ static char *handle_query_graph(cbm_mcp_server_t *srv, const char *args) {
         .generation = generation,
         .params_hash = params_hash,
         .result_digest = result_digest,
-        .can_mint = generation_available && strcmp(generation, "legacy") != 0,
+        .can_mint = generation[0] && strcmp(generation, "legacy") != 0,
     };
 
     /* Response encoding: TOON table by default (the columns double as the
@@ -6584,7 +6606,8 @@ static char *handle_query_graph(cbm_mcp_server_t *srv, const char *args) {
     }
     if (json && output_rows == 0 && strlen(json) > byte_budget) {
         free(json);
-        json = query_graph_budget_floor_text(&result, row_offset, exact_total, qg_legacy_json);
+        json = query_graph_budget_floor_text(&result, row_offset, exact_total, qg_legacy_json,
+                                             generation);
     }
     cbm_cypher_result_free(&result);
     free(cursor_arg);
@@ -22347,7 +22370,7 @@ static char *dispatch_tool(cbm_mcp_server_t *srv, const char *tool_name, const c
  * across a long scan or a git subprocess (search_code, index_status). */
 static bool mcp_tool_reads_in_batch(const char *tool_name) {
     static const char *const batched[] = {
-        "query_graph",      "trace_path",           "trace_call_path",  "search_graph",
+        "trace_path",      "trace_call_path",      "search_graph",
         "get_architecture", "get_graph_schema",     "get_code_snippet", "get_file_outline",
         "compare_graphs",   "check_index_coverage",
     };

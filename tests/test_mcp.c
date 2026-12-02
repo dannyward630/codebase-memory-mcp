@@ -6168,6 +6168,9 @@ TEST(tool_query_graph_cursor_is_lossless_and_snapshot_bound) {
     const char *query = "MATCH (n:Function) RETURN n.qualified_name AS qn, n.file_path AS file "
                         "ORDER BY qn";
 
+    char generation[96];
+    ASSERT_EQ(cbm_store_generation(store, generation, sizeof(generation)), CBM_STORE_OK);
+
     char first_args[512];
     snprintf(first_args, sizeof(first_args),
              "{\"project\":\"%s\",\"query\":\"%s\",\"max_rows\":2,"
@@ -6179,6 +6182,7 @@ TEST(tool_query_graph_cursor_is_lossless_and_snapshot_bound) {
     yyjson_doc *doc = yyjson_read(inner, strlen(inner), 0);
     ASSERT_NOT_NULL(doc);
     yyjson_val *root = yyjson_doc_get_root(doc);
+    ASSERT_STR_EQ(yyjson_get_str(yyjson_obj_get(root, "store_generation")), generation);
     yyjson_val *next_value = yyjson_obj_get(root, "next_cursor");
     ASSERT_TRUE(yyjson_is_str(next_value));
     char *first_cursor = strdup(yyjson_get_str(next_value));
@@ -6200,6 +6204,8 @@ TEST(tool_query_graph_cursor_is_lossless_and_snapshot_bound) {
     response = cbm_mcp_handle_tool(srv, "query_graph", args);
     inner = extract_text_content(response);
     ASSERT_NOT_NULL(inner);
+    ASSERT_NOT_NULL(strstr(inner, "store_generation: "));
+    ASSERT_NOT_NULL(strstr(inner, generation));
     ASSERT_NOT_NULL(strstr(inner, "query-cursor.row_2"));
     ASSERT_NOT_NULL(strstr(inner, "query-cursor.row_3"));
     ASSERT_NULL(strstr(inner, "query-cursor.row_0"));
