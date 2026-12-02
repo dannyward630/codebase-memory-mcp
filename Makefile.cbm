@@ -643,6 +643,8 @@ UI_SRCS = \
 # derives it from the MI_OVERRIDE option); MI_OVERRIDE alone is not read by the
 # source — it is kept here only as this project's prod/test marker.
 MIMALLOC_SRC = vendored/mimalloc/src/static.c
+MIMALLOC_DEPS := $(sort $(shell find vendored/mimalloc/src vendored/mimalloc/include \
+    -type f \( -name '*.c' -o -name '*.h' \)))
 # Linux belongs on this list too (#1360). The "Unix relies on static-link-order
 # override" strategy described above never actually worked: mimalloc defines
 # malloc/free ONLY when MI_MALLOC_OVERRIDE is set (it gates alloc-override.c),
@@ -1121,12 +1123,10 @@ MIMALLOC_OBJ_TEST = $(BUILD_DIR)/mimalloc.o
 MIMALLOC_OBJ_TSAN = $(BUILD_DIR)/tsan_mimalloc.o
 MIMALLOC_OBJ_PROD = $(BUILD_DIR)/prod_mimalloc.o
 
-$(BUILD_DIR)/mimalloc.o: $(MIMALLOC_SRC) $(wildcard vendored/mimalloc/src/*.c) \
-                         $(wildcard vendored/mimalloc/include/*.h) Makefile.cbm | $(BUILD_DIR)
+$(BUILD_DIR)/mimalloc.o: $(MIMALLOC_SRC) $(MIMALLOC_DEPS) Makefile.cbm | $(BUILD_DIR)
 	$(CC) $(MIMALLOC_CFLAGS_TEST) -c -o $@ $<
 
-$(BUILD_DIR)/tsan_mimalloc.o: $(MIMALLOC_SRC) $(wildcard vendored/mimalloc/src/*.c) \
-                              $(wildcard vendored/mimalloc/include/*.h) Makefile.cbm | $(BUILD_DIR)
+$(BUILD_DIR)/tsan_mimalloc.o: $(MIMALLOC_SRC) $(MIMALLOC_DEPS) Makefile.cbm | $(BUILD_DIR)
 	$(CC) $(MIMALLOC_CFLAGS_TEST) $(TSAN_SANITIZE) -c -o $@ $<
 
 # static.c is an AMALGAMATION: it #includes options.c and friends, none of which
@@ -1135,8 +1135,7 @@ $(BUILD_DIR)/tsan_mimalloc.o: $(MIMALLOC_SRC) $(wildcard vendored/mimalloc/src/*
 # SQLITE_OMIT_LOAD_EXTENSION below each silently did nothing on an incremental
 # build because the object was considered up to date. Depend on the included
 # sources AND on this Makefile so a flag change rebuilds too.
-$(BUILD_DIR)/prod_mimalloc.o: $(MIMALLOC_SRC) $(wildcard vendored/mimalloc/src/*.c) \
-                              $(wildcard vendored/mimalloc/include/*.h) Makefile.cbm | $(BUILD_DIR)
+$(BUILD_DIR)/prod_mimalloc.o: $(MIMALLOC_SRC) $(MIMALLOC_DEPS) Makefile.cbm | $(BUILD_DIR)
 	$(CC) $(MIMALLOC_CFLAGS) -c -o $@ $<
 
 # sqlite3 object files (vendored amalgamation)
