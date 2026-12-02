@@ -6,7 +6,7 @@
   "description": "Lokales Verstehens-Frontend auf dem CBM-Stack (localhost, air-gapped per Default).",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b tsconfig.json tsconfig.node.json && vite build",
+    "build": "node tools/check-editor-bundle.mjs && tsc -b tsconfig.json tsconfig.node.json && vite build",
     "test": "node --test tests/scaffold/*.test.mjs",
     "test:acceptance": "node --test tests/scaffold/w*.test.mjs tests/scaffold/release-blockers.test.mjs",
     "test:unit": "vitest run",
@@ -58,7 +58,7 @@
     "@types/three": "0.183.1",
     "@vitejs/plugin-react": "4.7.0",
     "jsdom": "25.0.1",
-    "monaco-editor": "0.56.0",
+    "monaco-editor": "0.58.0",
     "playwright": "1.62.1",
     "three-stdlib": "2.36.1",
     "typescript": "5.9.3",
@@ -67,9 +67,6 @@
   },
   "overrides": {
     "sharp": "$sharp",
-    "monaco-editor": {
-      "dompurify": "3.4.16"
-    },
     "onnxruntime-node@1.24.3": {
       "adm-zip": "0.6.1",
       "global-agent": "4.1.3"

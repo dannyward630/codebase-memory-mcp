@@ -15,9 +15,8 @@ not allowed. The current app + worker build evidence must also verify.
 import json
 import os
 import re
-import subprocess
 import sys
-from ui_browser_licenses import validate_browser_build
+from ui_browser_licenses import installed_npm_package, npm_production_tree, validate_browser_build
 
 FILE_HEADER_MAP = {
     "mit license": "MIT",
@@ -49,12 +48,7 @@ def collect(ui_dir, dep_tree, out):
         version = info.get("version")
         if not version:
             continue
-        pkg_dir = os.path.join(ui_dir, "node_modules", *name.split("/"))
-        try:
-            with open(os.path.join(pkg_dir, "package.json"), encoding="utf-8") as fh:
-                meta = json.load(fh)
-        except (OSError, ValueError):
-            continue
+        pkg_dir, meta = installed_npm_package(ui_dir, name, info)
         # Platform-restricted packages (os/cpu) are checked like any other:
         # skipping them is how sharp's LGPL libvips binaries passed unseen.
         lic = meta.get("license", "")
@@ -72,13 +66,15 @@ def main():
     ignored_pkgs = set(policy.get("ignored_npm_packages", []))
     skip_tokens = {"and", "or", "with", ""}
 
-    # shell=True so the npm shim resolves on every platform (npm.cmd on
-    # Windows is not found by bare-name exec). Constant command, no injection.
-    ls = subprocess.run("npm ls --omit=dev --all --json",
-                        shell=True, cwd=ui_dir, capture_output=True, text=True, check=False)
-    tree = json.loads(ls.stdout or "{}")
+    try:
+        tree = npm_production_tree(ui_dir)
+    except (OSError, ValueError) as error:
+        sys.exit(f"Cannot inventory Graph UI dependencies: {error}")
     pkgs = {}
-    collect(ui_dir, tree.get("dependencies"), pkgs)
+    try:
+        collect(ui_dir, tree.get("dependencies"), pkgs)
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        sys.exit(f"Cannot read Graph UI package metadata: {error}")
     if not pkgs:
         print("FAIL: npm production tree resolved to zero packages — "
               "is node_modules installed?")
