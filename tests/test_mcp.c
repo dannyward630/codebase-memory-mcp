@@ -14517,6 +14517,9 @@ TEST(search_code_raw_match_preserves_utf8_content) {
     yyjson_val *root = yyjson_doc_get_root(doc);
     ASSERT_STR_EQ(yyjson_get_str(yyjson_obj_get(root, "source_origin")), "working_tree");
     ASSERT_TRUE(yyjson_is_false(yyjson_obj_get(root, "content_verified")));
+    char generation[96];
+    ASSERT_EQ(cbm_store_generation(st, generation, sizeof(generation)), CBM_STORE_OK);
+    ASSERT_STR_EQ(yyjson_get_str(yyjson_obj_get(root, "store_generation")), generation);
     yyjson_val *raw_obj = yyjson_obj_get(root, "raw_matches");
     ASSERT_NOT_NULL(raw_obj);
     yyjson_val *raw_rows = yyjson_obj_get(raw_obj, "rows");

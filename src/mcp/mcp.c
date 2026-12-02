@@ -15702,11 +15702,12 @@ typedef struct {
     uint64_t elapsed_ms;
     bool include_phase_timings;
     bool hint_path_filter; /* a search with a '/' file_pattern returned no matches */
-} search_metrics_t;
+    char store_generation[QUERY_GRAPH_GENERATION_CAP];
+} search_response_meta_t;
 
 #ifdef CBM_ENABLE_TEST_SEAMS
 /* Test seams render synthetic rows without a live scan. */
-static const search_metrics_t zero_metrics = {0};
+static const search_response_meta_t zero_metrics = {0};
 #endif
 
 typedef struct {
@@ -16226,7 +16227,7 @@ static char *assemble_search_output_toon(search_result_t *sr, int sr_count, grep
                                          int raw_start, int raw_output, int directory_start,
                                          int directory_output, int raw_limit, int directory_limit,
                                          int match_limit, bool scan_saturated,
-                                         bool warn_literal_pipe, const search_metrics_t *metrics,
+                                         bool warn_literal_pipe, const search_response_meta_t *metrics,
                                          bool budget_hit, int source_lines_returned) {
     enum { SEARCH_SLOW_MS = 5000 };
     cbm_sb_t sb;
@@ -16470,6 +16471,9 @@ static char *assemble_search_output_toon(search_result_t *sr, int sr_count, grep
     /* Graph enrichment supplies identities, but the matches come from a live scan. */
     cbm_tree_scalar_str(&sb, "source_origin", "working_tree");
     cbm_tree_scalar_bool(&sb, "content_verified", false);
+    if (metrics->store_generation[0]) {
+        cbm_tree_scalar_str(&sb, "store_generation", metrics->store_generation);
+    }
     return cbm_sb_finish(&sb);
 }
 
@@ -16479,7 +16483,7 @@ static char *assemble_search_output(
     int gm_count, int result_start, int result_limit, int output_count, int raw_start,
     int raw_output, int directory_start, int directory_output, int raw_limit, int directory_limit,
     int match_limit, int mode, int context_lines, int source_max_lines, const char *root_path,
-    bool scan_saturated, bool warn_literal_pipe, const search_metrics_t *metrics, bool budget_hit,
+    bool scan_saturated, bool warn_literal_pipe, const search_response_meta_t *metrics, bool budget_hit,
     root_containment_t *containment) {
     enum { MODE_COMPACT = 0, MODE_FULL = 1, MODE_FILES = 2, SEARCH_SLOW_MS = 5000 };
 
@@ -16488,6 +16492,9 @@ static char *assemble_search_output(
     yyjson_mut_doc_set_root(doc, root_obj);
     yyjson_mut_obj_add_str(doc, root_obj, "source_origin", "working_tree");
     yyjson_mut_obj_add_bool(doc, root_obj, "content_verified", false);
+    if (metrics->store_generation[0]) {
+        yyjson_mut_obj_add_str(doc, root_obj, "store_generation", metrics->store_generation);
+    }
 
     if (mode == MODE_FILES) {
         yyjson_mut_val *files = build_dedup_files_array(doc, sr, result_start, output_count, raw,
@@ -16732,7 +16739,7 @@ static char *render_search_payload(
     int gm_count, int result_start, int result_limit, int output_count, int raw_start,
     int raw_output, int directory_start, int directory_output, int raw_limit, int directory_limit,
     int match_limit, int mode, int context_lines, int source_max_lines, const char *root_path,
-    bool scan_saturated, bool warn_literal_pipe, const search_metrics_t *metrics, bool budget_hit,
+    bool scan_saturated, bool warn_literal_pipe, const search_response_meta_t *metrics, bool budget_hit,
     bool json_format, root_containment_t *request_containment) {
     if (mode == 0 && !json_format) {
         return assemble_search_output_toon(sr, sr_count, raw, raw_count, raw_content_truncated,
@@ -16811,7 +16818,8 @@ char *cbm_mcp_render_search_rows_for_testing(const char *const *qualified_names,
 static char *search_budget_floor(int sr_count, int raw_count, int gm_count, int result_start,
                                  int result_limit, int raw_start, int raw_limit,
                                  int directory_start, int directory_limit, int directory_total,
-                                 bool scan_saturated, bool json_format, int max_output_tokens) {
+                                 bool scan_saturated, bool json_format, int max_output_tokens,
+                                 const search_response_meta_t *metrics) {
     (void)gm_count;
     (void)max_output_tokens;
     bool result_has_more = result_start < sr_count;
@@ -16822,6 +16830,9 @@ static char *search_budget_floor(int sr_count, int raw_count, int gm_count, int 
         cbm_sb_init(&sb);
         cbm_tree_scalar_str(&sb, "source_origin", "working_tree");
         cbm_tree_scalar_bool(&sb, "content_verified", false);
+        if (metrics->store_generation[0]) {
+            cbm_tree_scalar_str(&sb, "store_generation", metrics->store_generation);
+        }
         cbm_tree_scalar_int(&sb, "total_results", sr_count);
         cbm_tree_scalar_int(&sb, "raw_match_count", raw_count);
         cbm_tree_scalar_int(&sb, "result_offset", result_start);
@@ -16859,6 +16870,9 @@ static char *search_budget_floor(int sr_count, int raw_count, int gm_count, int 
     yyjson_mut_doc_set_root(doc, root);
     yyjson_mut_obj_add_str(doc, root, "source_origin", "working_tree");
     yyjson_mut_obj_add_bool(doc, root, "content_verified", false);
+    if (metrics->store_generation[0]) {
+        yyjson_mut_obj_add_str(doc, root, "store_generation", metrics->store_generation);
+    }
     yyjson_mut_obj_add_int(doc, root, "total_results", sr_count);
     yyjson_mut_obj_add_int(doc, root, "raw_match_count", raw_count);
     yyjson_mut_obj_add_int(doc, root, "result_offset", result_start);
@@ -18245,7 +18259,7 @@ static char *handle_search_code(cbm_mcp_server_t *srv, const char *args) {
     }
     bool use_regex = cbm_mcp_get_bool_arg(args, "regex");
     uint64_t search_t0 = cbm_now_ms();
-    search_metrics_t metrics = {0};
+    search_response_meta_t metrics = {0};
     metrics.include_phase_timings = cbm_mcp_get_bool_arg(args, "debug");
     /* In literal (non-regex) mode a '|' is matched as a byte, not alternation —
      * a common silent 0-match trap; flagged in the result warnings (#282). */
@@ -18508,6 +18522,8 @@ static char *handle_search_code(cbm_mcp_server_t *srv, const char *args) {
     /* Consume and classify the complete stream. Only graph identities, bounded
      * per-result line evidence, and the requested raw page are retained. */
     cbm_store_t *store = resolve_store(srv, project);
+    cbm_store_read_scope_t *enrichment_scope = NULL;
+    const char *read_error = NULL;
     int sr_cap = CBM_SZ_32;
     int sr_count = 0;
     search_result_t *sr = calloc((size_t)sr_cap, sizeof(*sr));
@@ -18617,11 +18633,26 @@ static char *handle_search_code(cbm_mcp_server_t *srv, const char *args) {
                                           root_path, pattern, project, file_pattern, scan_cause,
                                           scan_message);
         }
-        scan_ok = scan_and_classify_grep_matches(
-            fp, root_path, strlen(root_path), has_path_filter, &path_regex, pattern, use_regex,
-            raw_content_offset_set, (size_t)raw_content_offset_arg, store, project, &sr, &sr_count,
-            &sr_cap, &raw, raw_offset, raw_limit, &raw_count, &raw_stored_count, &raw_cap,
-            &raw_content_truncated, &gm_count);
+        /* The live scanner is finished. Pin the reads that attach graph data. */
+        if (store) {
+            int status = cbm_store_read_scope_open(store, NULL, NULL, &enrichment_scope);
+            if (status != CBM_STORE_OK) {
+                mcp_discard_scope_store(srv, status);
+                read_error = "index_snapshot_error: cannot open a stable graph read";
+            } else if (cbm_store_generation(store, metrics.store_generation,
+                                              sizeof(metrics.store_generation)) != CBM_STORE_OK) {
+                read_error = "index_metadata_error: graph generation metadata is unreadable";
+            }
+        }
+        if (read_error) {
+            scan_ok = false;
+        } else {
+            scan_ok = scan_and_classify_grep_matches(
+                fp, root_path, strlen(root_path), has_path_filter, &path_regex, pattern, use_regex,
+                raw_content_offset_set, (size_t)raw_content_offset_arg, store, project, &sr, &sr_count,
+                &sr_cap, &raw, raw_offset, raw_limit, &raw_count, &raw_stored_count, &raw_cap,
+                &raw_content_truncated, &gm_count);
+        }
         (void)fclose(fp);
         (void)cbm_unlink(output_path);
         /* Both scratch files and the private directory go here — unlike the old
@@ -18632,6 +18663,39 @@ static char *handle_search_code(cbm_mcp_server_t *srv, const char *args) {
         metrics.scan_ms = cbm_now_ms() - scan_t0;
     }
 
+    /* ── Phase 2+3: degree expansion + global graph ranking ─── */
+    uint64_t enrich_t0 = metrics.include_phase_timings ? cbm_now_ms() : 0;
+    /* Phase 3: batch degree query — ONE query for all results instead of 2×N */
+    if (scan_ok && store && sr_count > 0) {
+        int64_t *ids = malloc(sr_count * sizeof(int64_t));
+        int *in_degs = malloc(sr_count * sizeof(int));
+        int *out_degs = malloc(sr_count * sizeof(int));
+        if (!ids || !in_degs || !out_degs) {
+            scan_ok = false;
+            read_error = "out of memory";
+        } else {
+            for (int j = 0; j < sr_count; j++) {
+                ids[j] = sr[j].node_id;
+            }
+            if (cbm_store_batch_count_degrees(store, ids, sr_count, "CALLS", in_degs, out_degs) ==
+                CBM_STORE_OK) {
+                for (int j = 0; j < sr_count; j++) {
+                    sr[j].in_degree = in_degs[j];
+                    sr[j].out_degree = out_degs[j];
+                }
+            }
+        }
+        free(ids);
+        free(in_degs);
+        free(out_degs);
+    }
+
+    int scope_status = cbm_store_read_scope_close(enrichment_scope);
+    if (scope_status != CBM_STORE_OK) {
+        mcp_discard_scope_store(srv, scope_status);
+        scan_ok = false;
+        read_error = "index_snapshot_error: stable graph read failed";
+    }
     if (!scan_ok) {
         search_scratch_close(&scratch);
         free_search_results(sr, sr_count);
@@ -18643,45 +18707,9 @@ static char *handle_search_code(cbm_mcp_server_t *srv, const char *args) {
         if (has_path_filter) {
             cbm_regfree(&path_regex);
         }
-        return cbm_mcp_text_result("search failed before the complete result set was scanned",
-                                   true);
-    }
-
-    /* ── Phase 2+3: degree expansion + global graph ranking ─── */
-    uint64_t enrich_t0 = metrics.include_phase_timings ? cbm_now_ms() : 0;
-    /* Phase 3: batch degree query — ONE query for all results instead of 2×N */
-    if (store && sr_count > 0) {
-        int64_t *ids = malloc(sr_count * sizeof(int64_t));
-        int *in_degs = malloc(sr_count * sizeof(int));
-        int *out_degs = malloc(sr_count * sizeof(int));
-        if (!ids || !in_degs || !out_degs) {
-            free(ids);
-            free(in_degs);
-            free(out_degs);
-            free_search_results(sr, sr_count);
-            free_grep_matches(raw, raw_stored_count);
-            free(root_path);
-            free(pattern);
-            free(project);
-            free(file_pattern);
-            if (has_path_filter) {
-                cbm_regfree(&path_regex);
-            }
-            return cbm_mcp_text_result("out of memory", true);
-        }
-        for (int j = 0; j < sr_count; j++) {
-            ids[j] = sr[j].node_id;
-        }
-        if (cbm_store_batch_count_degrees(store, ids, sr_count, "CALLS", in_degs, out_degs) ==
-            CBM_STORE_OK) {
-            for (int j = 0; j < sr_count; j++) {
-                sr[j].in_degree = in_degs[j];
-                sr[j].out_degree = out_degs[j];
-            }
-        }
-        free(ids);
-        free(in_degs);
-        free(out_degs);
+        return cbm_mcp_text_result(
+            read_error ? read_error : "search failed before the complete result set was scanned",
+            true);
     }
 
     /* Compute scores and sort */
@@ -18844,7 +18872,7 @@ static char *handle_search_code(cbm_mcp_server_t *srv, const char *args) {
         free(payload);
         payload = search_budget_floor(sr_count, raw_count, gm_count, result_start, result_limit,
                                       raw_start, raw_limit, directory_start, directory_limit,
-                                      dir_total, scan_saturated, sc_legacy_json, max_output_tokens);
+                                      dir_total, scan_saturated, sc_legacy_json, max_output_tokens, &metrics);
     }
     root_containment_free(&request_containment);
     char *result = cbm_mcp_text_result(payload ? payload : "out of memory", payload == NULL);
