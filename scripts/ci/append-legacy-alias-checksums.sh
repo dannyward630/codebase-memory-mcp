@@ -55,5 +55,15 @@ if [ ! -s "$aliases" ]; then
   exit 1
 fi
 
+# The npm, PyPI and Go installers all reject manifests larger than 64 KiB.
+# Check the final size before appending, so an unusable manifest is never signed.
+max_checksum_bytes=65536
+checksum_bytes=$(wc -c < "$CHECKSUMS")
+alias_bytes=$(wc -c < "$aliases")
+if (( checksum_bytes + alias_bytes > max_checksum_bytes )); then
+  echo "error: $CHECKSUMS would exceed the ${max_checksum_bytes}-byte installer limit after adding legacy aliases" >&2
+  exit 1
+fi
+
 cat "$aliases" >> "$CHECKSUMS"
 echo "added $(wc -l < "$aliases" | tr -d ' ') legacy alias checksum line(s); $CHECKSUMS now covers $(wc -l < "$CHECKSUMS" | tr -d ' ') names"
