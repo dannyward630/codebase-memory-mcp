@@ -43,17 +43,20 @@ download_file() {
     local url="$1"
     local destination="$2"
     local progress="$3"
+    local curl_args=(--connect-timeout 30 --max-time 600 --retry 0)
+    # wget bounds idle operations. A failed download to stdout cannot be retried safely.
+    local wget_args=(--timeout=30 --tries=1)
     if [ "$CBM_DOWNLOAD_LOOPBACK" = true ]; then
         is_loopback_http_url "$url" || {
             echo "error: loopback download escaped its authority: $url" >&2
             return 1
         }
         if command -v curl &>/dev/null; then
-            local curl_args=(-fS --noproxy '*' --proto '=http')
+            curl_args+=(-fS --noproxy '*' --proto '=http')
             [ "$progress" = true ] && curl_args+=(--progress-bar) || curl_args+=(-s)
             curl "${curl_args[@]}" -o "$destination" "$url"
         elif command -v wget &>/dev/null; then
-            local wget_args=(--no-proxy --max-redirect=0)
+            wget_args+=(--no-proxy --max-redirect=0)
             [ "$progress" = true ] && wget_args+=(--show-progress) || wget_args+=(-q)
             wget "${wget_args[@]}" -O "$destination" "$url"
         else
@@ -68,11 +71,11 @@ download_file() {
         return 1
     }
     if command -v curl &>/dev/null; then
-        local curl_args=(-fSL --max-redirs 5 --proto '=https' --proto-redir '=https')
+        curl_args+=(-fSL --max-redirs 5 --proto '=https' --proto-redir '=https')
         [ "$progress" = true ] && curl_args+=(--progress-bar) || curl_args+=(-sS)
         curl "${curl_args[@]}" -o "$destination" "$url"
     elif command -v wget &>/dev/null; then
-        local wget_args=(--https-only --max-redirect=5)
+        wget_args+=(--https-only --max-redirect=5)
         [ "$progress" = true ] && wget_args+=(--show-progress) || wget_args+=(-q)
         wget "${wget_args[@]}" -O "$destination" "$url"
     else
