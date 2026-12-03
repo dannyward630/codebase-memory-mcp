@@ -93,6 +93,10 @@ void cbm_svn_test_set_after_measure_hook(void (*hook)(const char *relative_path)
 /* Return a nonzero errno value to simulate a failed directory read. Windows
  * reports ERROR_READ_FAULT for any injected failure. NULL clears. */
 void cbm_svn_test_set_before_directory_read_hook(int (*hook)(void));
+#ifdef _WIN32
+/* Simulate a failed final-path query on a Windows handle. */
+void cbm_svn_test_set_final_path_failure(bool fail);
+#endif
 #endif
 
 #endif /* CBM_WATCHER_SVN_STATE_H */

@@ -100,6 +100,9 @@ typedef struct {
 #ifdef CBM_SVN_STATE_ENABLE_TEST_API
 static void (*g_after_measure_hook)(const char *relative_path);
 static int (*g_before_directory_read_hook)(void);
+#ifdef _WIN32
+static bool g_fail_final_path;
+#endif
 #endif
 
 static uint64_t hash_fold(uint64_t hash, const void *data, size_t length) {
@@ -861,6 +864,11 @@ static bool paths_equal(const char *left, const char *right) {
 /* The open handle's own final path, '/'-separated, without the \\?\ prefix:
  * the same spelling cbm_canonical_path gives the root. */
 static bool handle_final_path(HANDLE handle, char *out, size_t out_size) {
+#ifdef CBM_SVN_STATE_ENABLE_TEST_API
+    if (g_fail_final_path) {
+        return false;
+    }
+#endif
     const DWORD flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
     DWORD needed = GetFinalPathNameByHandleW(handle, NULL, 0, flags);
     if (needed == 0 || needed >= CBM_SZ_64K) {
@@ -926,8 +934,11 @@ static svn_node_kind_t open_contained(const svn_walk_t *walk, const char *relati
         return SVN_NODE_SPECIAL;
     }
     char final_path[CBM_SZ_4K];
-    if (!handle_final_path(handle, final_path, sizeof(final_path)) ||
-        !paths_equal(final_path, expected)) {
+    if (!handle_final_path(handle, final_path, sizeof(final_path))) {
+        node_close(&opened);
+        return SVN_NODE_ERROR;
+    }
+    if (!paths_equal(final_path, expected)) {
         node_close(&opened);
         return SVN_NODE_SYMLINK; /* reached through a junction or link on an ancestor */
     }
@@ -1436,6 +1447,11 @@ void cbm_svn_test_set_after_measure_hook(void (*hook)(const char *relative_path)
 void cbm_svn_test_set_before_directory_read_hook(int (*hook)(void)) {
     g_before_directory_read_hook = hook;
 }
+#ifdef _WIN32
+void cbm_svn_test_set_final_path_failure(bool fail) {
+    g_fail_final_path = fail;
+}
+#endif
 #endif
 
 bool cbm_svn_format_path_arg(const cbm_svn_client_t *client, const char *path, char *out,

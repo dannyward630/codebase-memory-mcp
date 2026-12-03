@@ -380,6 +380,33 @@ TEST(walk_keeps_observation_when_directory_read_fails) {
     PASS();
 }
 
+#ifdef _WIN32
+TEST(walk_keeps_observation_when_final_path_is_unknown) {
+    wc_fixture_t fixture;
+    ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_final_path_error"));
+    ASSERT_TRUE(wc_write(&fixture, "ordinary.c", "int value;\n"));
+    char source[2048];
+    wc_path(&fixture, "ordinary.c", source, sizeof(source));
+    svn_entry_t entries[] = {{source, "modified"}};
+    cbm_svn_observation_t observation = {0};
+    ASSERT_EQ(parse_entries(fixture.root, fixture.xml, entries, 1, &observation), CBM_SVN_PROBE_OK);
+    ASSERT_EQ(observation.candidate_count, 1);
+    cbm_svn_observation_t previous = observation;
+
+    cbm_svn_test_set_final_path_failure(true);
+    cbm_svn_probe_result_t result =
+        parse_entries(fixture.root, fixture.xml, entries, 1, &observation);
+    cbm_svn_test_set_final_path_failure(false);
+    th_cleanup(fixture.base);
+
+    ASSERT_EQ(result, CBM_SVN_PROBE_UNCERTAIN);
+    ASSERT_EQ(observation.candidate_count, previous.candidate_count);
+    ASSERT_EQ(observation.bytes_hashed, previous.bytes_hashed);
+    ASSERT_TRUE(observation.content_signature == previous.content_signature);
+    PASS();
+}
+#endif
+
 #ifndef _WIN32
 /* Symlinks are skipped and counted wherever they appear -- inside an
  * unversioned tree, as a reported entry, and as an ancestor of one -- and
@@ -883,6 +910,9 @@ SUITE(svn_state) {
     RUN_TEST(walk_reads_all_batches_in_a_wide_directory);
     RUN_TEST(walk_skips_discovery_excluded_candidate_directory);
     RUN_TEST(walk_keeps_observation_when_directory_read_fails);
+#ifdef _WIN32
+    RUN_TEST(walk_keeps_observation_when_final_path_is_unknown);
+#endif
 #ifndef _WIN32
     RUN_TEST(walk_skips_and_counts_symlinks_without_following);
     RUN_TEST(walk_skips_and_counts_fifos_without_blocking);
