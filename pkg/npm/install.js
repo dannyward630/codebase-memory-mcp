@@ -237,6 +237,7 @@ function downloadHop(url, dest, loopback, maxBytes) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let response = null;
+    let piped = false;
     let timer = null;
 
     function finish(err, result) {
@@ -253,7 +254,6 @@ function downloadHop(url, dest, loopback, maxBytes) {
       : (target, callback) => https.get(target, callback);
     const req = get(url, (res) => {
       response = res;
-      let piped = false;
       // Before the body is piped, a response error ends the hop directly;
       // afterwards the pipeline reports it, so the partial file is discarded
       // before the hop settles.
@@ -319,7 +319,14 @@ function downloadHop(url, dest, loopback, maxBytes) {
         else file.once('close', discard);
       });
     });
-    req.on('error', (err) => finish(err));
+    req.on('error', (err) => {
+      if (piped) {
+        // The pipeline closes and removes the partial file before rejecting.
+        response.destroy(err);
+      } else {
+        finish(err);
+      }
+    });
     timer = setTimeout(() => {
       const err = new Error(`Download hop timed out after ${DOWNLOAD_HOP_TIMEOUT_MS} ms: ${url}`);
       req.destroy(err);

@@ -128,7 +128,7 @@ test('tar extraction installs the executable byte-identical with the executable 
     assert.deepEqual(fs.readdirSync(destination), [EXECUTABLE]);
   }));
 
-function loadInstallerWithTransports({ fakeHttps, fakeHttp }) {
+function loadInstallerWithTransports({ fakeHttps, fakeHttp, fakeFs }) {
   const installPath = path.join(__dirname, '..', 'install.js');
   const source = fs.readFileSync(installPath, 'utf8');
   const sandbox = {
@@ -146,6 +146,7 @@ function loadInstallerWithTransports({ fakeHttps, fakeHttp }) {
       if (specifier === './package.json') return { version: '0.0.0-test' };
       if (specifier === 'https' && fakeHttps) return fakeHttps;
       if (specifier === 'http' && fakeHttp) return fakeHttp;
+      if (specifier === 'fs' && fakeFs) return fakeFs;
       return require(specifier);
     },
     setTimeout,
@@ -167,7 +168,7 @@ function fakeTransportServing(configure, requests = []) {
         const response = new Readable({ read() {} });
         response.statusCode = 200;
         response.headers = {};
-        configure(response);
+        configure(response, request);
         callback(response);
       });
       return request;
@@ -236,6 +237,30 @@ test('a loopback download uses a fresh agent, so no proxy applies', () =>
     assert.equal(requests.length, 1);
     assert.equal(requests[0].url, 'http://[::1]:8080/release.tar.gz');
     assert.equal(requests[0].options.agent, false);
+  }));
+
+test('request cancellation closes and removes the partial file before rejecting', () =>
+  withScratch(async (root) => {
+    let request;
+    let output;
+    const { download: fakeDownload } = loadInstallerWithTransports({
+      fakeHttps: fakeTransportServing((response, activeRequest) => {
+        request = activeRequest;
+        response.push('partial download');
+      }),
+      fakeFs: {
+        ...fs,
+        createWriteStream(...args) {
+          output = fs.createWriteStream(...args);
+          output.once('open', () => request.emit('error', new Error('download cancelled')));
+          return output;
+        },
+      },
+    });
+    const destination = path.join(root, 'release.tar.gz');
+    await assert.rejects(fakeDownload('https://example.invalid/release.tar.gz', destination), /download cancelled/);
+    assert.equal(output.closed, true);
+    assert.equal(fs.existsSync(destination), false);
   }));
 
 function withLoopbackServer(handler, callback) {
