@@ -9,9 +9,11 @@ serviced from the same steady state, which is what makes two runs comparable.
 """
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 
 def rpc(proc, payload, timeout_note):
@@ -42,6 +44,24 @@ def tool_failed(reply):
     return isinstance(result, dict) and bool(result.get("isError"))
 
 
+def has_private_runtime():
+    """Require the runtime and cache layout created by test-runtime.sh."""
+    try:
+        runtime = Path(os.environ["CBM_RUNTIME_DIR"]).resolve(strict=True)
+        cache = Path(os.environ["CBM_CACHE_DIR"]).resolve(strict=True)
+        root = runtime.parent
+        return (
+            runtime.name == "runtime"
+            and cache == root / "cache"
+            and root.name.startswith(("cbmrt.", "cbmrt-"))
+            and runtime.is_dir()
+            and cache.is_dir()
+            and (os.name == "nt" or root.stat().st_mode & 0o077 == 0)
+        )
+    except (KeyError, OSError, RuntimeError, ValueError):
+        return False
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("binary")
@@ -55,6 +75,8 @@ def main():
     parser.add_argument("--skip-index", action="store_true",
                         help="omit the initial index, to separate store setup from the loop")
     args = parser.parse_args()
+    if not has_private_runtime():
+        parser.error("run this driver through scripts/memlab.sh to create a private runtime")
 
     proc = subprocess.Popen(
         [args.binary],
