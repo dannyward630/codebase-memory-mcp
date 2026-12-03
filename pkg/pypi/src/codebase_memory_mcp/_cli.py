@@ -96,6 +96,13 @@ def _download_base(version: str, environ=None):
     env = os.environ if environ is None else environ
     override = env.get("CBM_DOWNLOAD_URL")
     if not override:
+        # Installed PyPI metadata normalizes vX.Y.Z-rc.N to X.Y.ZrcN.
+        # Restore the project's canonical tag spelling for GitHub assets.
+        prerelease = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(a|b|rc)([0-9]+)", version)
+        if prerelease:
+            base, phase, number = prerelease.groups()
+            label = {"a": "alpha", "b": "beta", "rc": "rc"}[phase]
+            version = f"{base}-{label}.{number}"
         return f"https://github.com/{REPO}/releases/download/v{version}", False
     if override.startswith("https://"):
         return override, False

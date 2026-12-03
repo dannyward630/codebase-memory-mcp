@@ -1094,6 +1094,16 @@ class DownloadBaseTests(unittest.TestCase):
             (self.GITHUB_BASE, False),
         )
 
+    def test_normalized_pypi_prerelease_uses_the_canonical_github_tag(self):
+        for version, tag in (
+            ("1.2.3a0", "v1.2.3-alpha.0"),
+            ("1.2.3b12", "v1.2.3-beta.12"),
+            ("0.9.1rc1", "v0.9.1-rc.1"),
+        ):
+            with self.subTest(version=version):
+                download_root = self.GITHUB_BASE.rsplit("/", 1)[0]
+                self.assertEqual(_cli._download_base(version, {}), (f"{download_root}/{tag}", False))
+
     def test_https_override_is_accepted(self):
         for base in (
             "https://mirror.example/releases/v1",
