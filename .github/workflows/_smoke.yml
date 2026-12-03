@@ -199,6 +199,7 @@ jobs:
           install: >-
             mingw-w64-clang-${{ matrix.arch == 'arm64' && 'aarch64' || 'x86_64' }}-python3
             mingw-w64-clang-${{ matrix.arch == 'arm64' && 'aarch64' || 'x86_64' }}-curl
+            mingw-w64-clang-${{ matrix.arch == 'arm64' && 'aarch64' || 'x86_64' }}-llvm-tools
             unzip
             zip
             coreutils
@@ -249,6 +250,7 @@ jobs:
       - name: Security audits
         shell: msys2 {0}
         run: |
+          set -e
           ARTIFACT_DIR="$(cygpath -u "$RUNNER_TEMP")/cbm-artifact"
           scripts/security-strings.sh "$ARTIFACT_DIR/codebase-memory-mcp.exe"
           PROFILE_ROOT="$(cygpath -u "$USERPROFILE")"
