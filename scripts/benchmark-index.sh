@@ -60,7 +60,7 @@ bench_finish() {
   local rc=$? stop_out=""
   [ -z "${BENCH_TMP:-}" ] || rm -rf -- "$BENCH_TMP" || true
   if [ "$rc" -eq 0 ] && [ -n "${CBM_BENCH_KEEP_RUNTIME:-}" ]; then
-    if ! stop_out=$("$BINARY" daemon stop 2>&1); then
+    if ! stop_out=$(_cbm_test_runtime_daemon "$BINARY" stop 2>&1); then
       echo "  $LANG: private daemon did not stop; runtime kept at $CBM_TEST_RUNTIME_ROOT, no handoff written" >&2
       [ -z "$stop_out" ] || printf '%s\n' "$stop_out" >&2
       exit 1
