@@ -55,6 +55,9 @@ if [[ "${1-} ${2-}" == "daemon stop" && -n "${CBM_BENCH_PROBE_STOP_REFUSED-}" ]]
     echo "probe: daemon NOT stopped, a committed client still uses it"
     exit 1
 fi
+if [[ "${1-} ${2-}" == "daemon stop" && -n "${CBM_BENCH_PROBE_HANDOFF_DIR-}" ]]; then
+    mkdir -p -- "$CBM_BENCH_PROBE_HANDOFF_DIR"
+fi
 [[ "${1-} ${2-}" == "daemon status" ]] && exit 1
 exit 0
 EOF
@@ -147,6 +150,25 @@ KEPT_CACHE=$(bash -c '. "$1" && printf "%s" "${CBM_CACHE_DIR-}"' _ "$HANDOFF")
 grep -qF -- "${KEPT_CACHE}"$'\t'"${KEPT_RUNTIME}" "$KEEP_LOG" ||
     fail "runtime-root.txt does not name the runtime and cache the product processes used"
 rm -rf -- "$KEPT_ROOT"
+
+# If the destination is unusable after a successful stop, the harness still
+# owns the private root and must clean up without publishing a partial file.
+COLLISION_LOG="$WORKDIR/keep-handoff-collision-environment.log"
+COLLISION_OUT="$WORKDIR/results/keep-handoff-collision"
+collision_rc=0
+CBM_CACHE_DIR="$CALLER_CACHE" \
+CBM_RUNTIME_DIR="$CALLER_RUNTIME" \
+CBM_BENCH_ENV_PROBE="$COLLISION_LOG" \
+CBM_BENCH_PROBE_INDEX_OK=1 \
+CBM_BENCH_PROBE_HANDOFF_DIR="$COLLISION_OUT/runtime-root.txt" \
+CBM_BENCH_KEEP_RUNTIME=1 \
+    "$ROOT/scripts/benchmark-index.sh" "$ENV_PROBE" keep-handoff-collision "$REPO" "$WORKDIR/results" \
+    > "$WORKDIR/keep-handoff-collision.out" 2>&1 || collision_rc=$?
+[[ "$collision_rc" -ne 0 ]] || fail "benchmark-index exited 0 without publishing a handoff"
+assert_isolated "benchmark-index (keep, handoff collision)" "$COLLISION_LOG"
+[[ -d "$COLLISION_OUT/runtime-root.txt" ]] || fail "benchmark-index removed the colliding directory"
+[[ -z $(find "$COLLISION_OUT" -name '.runtime-root.*' -print -quit) ]] ||
+    fail "benchmark-index left a staged handoff behind"
 
 # The handoff promises a stopped daemon, so a kept runtime is handed over only
 # once `daemon stop` succeeded. A refused stop fails the run, writes no handoff
