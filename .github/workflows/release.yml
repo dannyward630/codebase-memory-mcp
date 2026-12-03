@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. v0.8.0)"
+        description: "Release version (e.g. v0.8.0 or v0.8.0-rc.1)"
         required: true
         type: string
       release_notes:
@@ -76,10 +76,13 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          if [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+          number='(0|[1-9][0-9]*)'
+          # Restrict prereleases to tags the Python wrapper can reconstruct
+          # from the normalized PyPI version.
+          if [[ "$VERSION" =~ ^v${number}\.${number}\.${number}(-(alpha|beta|rc)\.${number})?$ ]]; then
             echo "version OK: $VERSION"
           else
-            echo "::error::version must be v-prefixed semver (vX.Y.Z), got '$VERSION'"
+            echo "::error::version must be vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N without leading zeroes"
             exit 1
           fi
 
