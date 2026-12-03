@@ -55,6 +55,18 @@ CALLER_RUNTIME="$WORKDIR/caller-runtime"
 ENV_LOG="$WORKDIR/environment.log"
 mkdir -p "$CALLER_CACHE" "$CALLER_RUNTIME" "$WORKDIR/cwd"
 
+# The driver can be called directly. It must refuse inherited account paths
+# before opening even its diagnostic output, independently of the shell shim.
+if CBM_CACHE_DIR="$CALLER_CACHE" CBM_RUNTIME_DIR="$CALLER_RUNTIME" \
+    python3 "$ROOT/scripts/memlab-drive.py" "$DUMMY_BINARY" "$WORKDIR" 0 \
+        --stderr "$WORKDIR/direct.stderr" > "$WORKDIR/direct.out" 2>&1; then
+    fail "memlab driver accepted the caller runtime"
+fi
+grep -q 'run this driver through scripts/memlab.sh' "$WORKDIR/direct.out" ||
+    fail "memlab driver did not report the missing private runtime"
+[[ ! -e "$WORKDIR/direct.stderr" ]] ||
+    fail "memlab driver passed runtime validation and attempted to start its binary"
+
 # memlab writes its profile and log into $PWD, hence the cwd change. It is
 # tracked without an executable bit, so run it through bash.
 (
