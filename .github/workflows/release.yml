@@ -18,7 +18,7 @@ on:
         required: false
         type: string
       replace:
-        description: "Replace existing release if it exists"
+        description: "Replace an existing GitHub release without moving a published Go module tag"
         required: false
         type: boolean
         default: false
@@ -80,6 +80,22 @@ jobs:
             echo "version OK: $VERSION"
           else
             echo "::error::version must be v-prefixed semver (vX.Y.Z), got '$VERSION'"
+            exit 1
+          fi
+
+      - name: Check existing Go module version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          tag="refs/tags/pkg/go/$VERSION"
+          if ! published=$(git -c credential.helper= -c "credential.${GITHUB_SERVER_URL}.helper=!gh auth git-credential" \
+            ls-remote --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$tag"); then
+            echo "::error::Could not verify whether Go module version $VERSION already exists"
+            exit 1
+          fi
+          if [[ -n "$published" && "${published%%$'\t'*}" != "$GITHUB_SHA" ]]; then
+            echo "::error::Go module version $VERSION already points to a different Git object. Choose a new version."
             exit 1
           fi
 
@@ -183,6 +199,8 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Download only selected release containers
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -265,7 +283,7 @@ jobs:
           sbom-path: 'sbom.json'
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign artifacts
         run: |
@@ -287,21 +305,17 @@ jobs:
 
       - name: Create tag
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         # Tag the DISPATCHED sha, not the checkout HEAD: the artifacts were
         # built from github.sha, and a commit pushed to main mid-run must not
         # move the release tag. (A floating HEAD also broke the 0.8.0 release:
         # HEAD had become a commit touching .github/workflows/, and the App
         # token may not create refs pointing at workflow-modifying commits.)
-        # The Go wrapper is a nested module: `go install
-        # .../pkg/go/cmd/codebase-memory-mcp@vX.Y.Z` and @latest resolve its
-        # versions from pkg/go/v* tags only (without one, Go fetches the whole
-        # repository, which is over its 500 MB module limit).
         run: |
           git tag -f "$VERSION" "$GITHUB_SHA"
-          git push origin "$VERSION" --force
-          git tag -f "pkg/go/$VERSION" "$GITHUB_SHA"
-          git push origin "pkg/go/$VERSION" --force
+          git -c credential.helper= -c "credential.${GITHUB_SERVER_URL}.helper=!gh auth git-credential" \
+            push origin "$VERSION" --force
 
       - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
@@ -477,6 +491,8 @@ jobs:
       id-token: write   # for npm provenance
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # The packaged versions MUST match the dispatched release version —
       # the 0.8.0 release failed here because pkg/npm still carried the
@@ -601,6 +617,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Sync server.json version to the released package
         env:
@@ -677,6 +695,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Legacy ui-* aliases so 0.9.x updaters stop 404ing (#1538). Runs after
       # verify: aliases contain the same selected executable bytes already
@@ -691,3 +711,24 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: gh release edit "$VERSION" --draft=false --repo "$GITHUB_REPOSITORY"
+
+  # The nested module's pkg/go/v* tag makes the version discoverable by
+  # go install. Its wrapper downloads assets from the public GitHub release.
+  publish-go:
+    needs: [publish-final]
+    if: ${{ !cancelled() && !failure() && needs.publish-final.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Publish Go module tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          git -c credential.helper= -c "credential.${GITHUB_SERVER_URL}.helper=!gh auth git-credential" \
+            push origin "$GITHUB_SHA:refs/tags/pkg/go/$VERSION"
