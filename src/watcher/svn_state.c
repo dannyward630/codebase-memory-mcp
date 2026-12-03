@@ -99,6 +99,9 @@ typedef struct {
 
 #ifdef CBM_SVN_STATE_ENABLE_TEST_API
 static void (*g_after_measure_hook)(const char *relative_path);
+#ifndef _WIN32
+static int (*g_before_directory_read_hook)(void);
+#endif
 #endif
 
 static uint64_t hash_fold(uint64_t hash, const void *data, size_t length) {
@@ -1069,7 +1072,17 @@ static int walk_directory(svn_walk_t *walk, svn_work_stack_t *stack, const char 
     directory.fd = -1; /* owned by the listing now */
     while (result == 0) {
         errno = 0;
+#ifdef CBM_SVN_STATE_ENABLE_TEST_API
+        int injected_error = g_before_directory_read_hook ? g_before_directory_read_hook() : 0;
+        struct dirent *entry = NULL;
+        if (injected_error) {
+            errno = injected_error;
+        } else {
+            entry = readdir(listing);
+        }
+#else
         struct dirent *entry = readdir(listing);
+#endif
         if (!entry) {
             if (errno != 0) {
                 result = -1;
@@ -1412,6 +1425,12 @@ cbm_svn_path_style_t cbm_svn_test_path_style_for_executable(const char *executab
 void cbm_svn_test_set_after_measure_hook(void (*hook)(const char *relative_path)) {
     g_after_measure_hook = hook;
 }
+
+#ifndef _WIN32
+void cbm_svn_test_set_before_directory_read_hook(int (*hook)(void)) {
+    g_before_directory_read_hook = hook;
+}
+#endif
 #endif
 
 bool cbm_svn_format_path_arg(const cbm_svn_client_t *client, const char *path, char *out,

@@ -90,6 +90,10 @@ cbm_svn_path_style_t cbm_svn_test_path_style_for_executable(const char *executab
 /* Called after a file is opened and measured, before its bytes are read, so
  * a test can grow the file past the cap at exactly that point. NULL clears. */
 void cbm_svn_test_set_after_measure_hook(void (*hook)(const char *relative_path));
+#ifndef _WIN32
+/* Return an errno value to simulate a failed directory read. NULL clears. */
+void cbm_svn_test_set_before_directory_read_hook(int (*hook)(void));
+#endif
 #endif
 
 #endif /* CBM_WATCHER_SVN_STATE_H */
