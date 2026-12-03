@@ -662,9 +662,9 @@ print(value)
 echo "--- Phase 1: start server ---"
 # Bidirectional pipes: fd3 = server stdin (write), fd4 = server stdout (read)
 if ! $SOAK_NATIVE_WINDOWS; then
-    SERVER_IN=$(mktemp -u).in
-    SERVER_OUT=$(mktemp -u).out
-    mkfifo "$SERVER_IN" "$SERVER_OUT"
+    SERVER_IN="$CBM_TEST_RUNTIME_ROOT/soak-stdin"
+    SERVER_OUT="$CBM_TEST_RUNTIME_ROOT/soak-stdout"
+    mkfifo -m 600 -- "$SERVER_IN" "$SERVER_OUT"
 fi
 start_mcp_server truncate
 sleep 3

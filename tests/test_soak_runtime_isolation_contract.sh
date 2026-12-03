@@ -34,6 +34,24 @@ cat > "$ENV_PROBE" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\t%s\n' "${CBM_CACHE_DIR-}" "${CBM_RUNTIME_DIR-}" >> "$CBM_SOAK_ENV_PROBE"
 [[ "${1-} ${2-}" == "daemon status" ]] && exit 1
+if [[ $# -eq 0 ]]; then
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*) ;;
+        *)
+            python3 - "${CBM_RUNTIME_DIR%/*}" <<'PY' > "$CBM_SOAK_ENV_PROBE.pipes"
+import pathlib
+import stat
+import sys
+
+root = pathlib.Path(sys.argv[1])
+for name in ('soak-stdin', 'soak-stdout'):
+    mode = (root / name).lstat().st_mode
+    assert stat.S_ISFIFO(mode) and stat.S_IMODE(mode) == 0o600, name
+print('owner-only FIFOs')
+PY
+            ;;
+    esac
+fi
 exit 0
 EOF
 chmod +x "$ENV_PROBE"
@@ -78,5 +96,9 @@ while IFS=$'\t' read -r child_cache_raw child_runtime_raw; do
 done < "$ENV_LOG"
 
 [[ ! -e "$private_root" ]] || fail "soak-test left its private root behind: $private_root"
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) ;;
+    *) grep -qx 'owner-only FIFOs' "$ENV_LOG.pipes" || fail "soak pipes were not owner-only FIFOs in the private root" ;;
+esac
 
 echo "PASS: soak harness isolates its daemon runtime and cache from the caller"
