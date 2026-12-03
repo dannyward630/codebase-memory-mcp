@@ -134,5 +134,6 @@ sbom = {
         },
     ],
 }
+sbom["documentDescribes"] = [package["SPDXID"] for package in sbom["packages"]]
 json.dump(sbom, open("sbom.json", "w"), indent=2)
 print(f"sbom.json written ({n_grammars} grammars, version {version})")
