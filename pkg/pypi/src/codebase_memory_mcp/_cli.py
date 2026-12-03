@@ -184,6 +184,9 @@ def _download_file(
 
         with response:
             _validate_download_url(response.geturl(), loopback)
+            # HTTPResponse.read(size) can return EOF before Content-Length is
+            # satisfied. Save the parsed length before read() decrements it.
+            expected_bytes = response.length
             deadline = time.monotonic() + _NETWORK_TIMEOUT_SECONDS
             try:
                 with open(dest, "wb") as out:
@@ -195,6 +198,11 @@ def _download_file(
                             )
                         chunk = response.read(65536)
                         if not chunk:
+                            if expected_bytes is not None and received != expected_bytes:
+                                raise OSError(
+                                    f"incomplete download: received {received} of "
+                                    f"{expected_bytes} bytes from {current_url}"
+                                )
                             return
                         received += len(chunk)
                         if max_bytes is not None and received > max_bytes:

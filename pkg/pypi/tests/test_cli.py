@@ -853,13 +853,14 @@ _cli._publish_runtime_set(
 
 
 class _FakeHttpsResponse:
-    """Minimal stand-in for the opener's response: headers, geturl, read."""
+    """Minimal stand-in for the opener's response: length, geturl, read."""
 
     def __init__(self, body: bytes, headers=None, fail_after_first_chunk=False):
         self._body = body
         self._offset = 0
         self._fail_after_first_chunk = fail_after_first_chunk
-        self.headers = dict(headers or {})
+        content_length = (headers or {}).get("Content-Length")
+        self.length = int(content_length) if content_length is not None else None
 
     def __enter__(self):
         return self
@@ -935,14 +936,21 @@ class ArchiveExtractionTests(unittest.TestCase):
     def test_download_stores_a_body_whose_declared_length_exceeds_the_former_cap(
         self,
     ):
+        size = _FORMER_MEMBER_CAP_BYTES + 1
+        response = _FakeHttpsResponse(b"", {"Content-Length": str(size)})
+        response.read = _ZeroSource(size).read
+        sink = _CountingSink()
+        with mock.patch("builtins.open", return_value=contextlib.nullcontext(sink)):
+            self._download(response, "release.tar.gz")
+        self.assertEqual(sink.written, size)
+
+    def test_download_rejects_and_removes_a_truncated_response(self):
         with tempfile.TemporaryDirectory() as root:
             destination = os.path.join(root, "release.tar.gz")
-            response = _FakeHttpsResponse(
-                b"payload", {"Content-Length": str(_FORMER_MEMBER_CAP_BYTES + 1)}
-            )
-            self._download(response, destination)
-            with open(destination, "rb") as stored:
-                self.assertEqual(stored.read(), b"payload")
+            response = _FakeHttpsResponse(b"partial", {"Content-Length": "32"})
+            with self.assertRaisesRegex(OSError, "incomplete download"):
+                self._download(response, destination)
+            self.assertFalse(os.path.exists(destination))
 
     def test_download_removes_the_partial_file_when_the_body_fails(self):
         with tempfile.TemporaryDirectory() as root:
