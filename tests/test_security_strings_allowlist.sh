@@ -130,6 +130,21 @@ URL_BLOCKED='BLOCKED: Unauthorized URL in binary:'
 COMMAND_BLOCKED='BLOCKED: Dangerous commands found in binary:'
 CREDENTIAL_BLOCKED='BLOCKED: Credential patterns found in binary:'
 AUDIT_PASSED='=== Binary string audit passed ==='
+
+# Run a known-good artifact with neither extraction tool available. A missing
+# scanner must stop the gate, even when all available bytes would pass.
+status=0
+PATH="$TMP/no-scanner-bin" "$BASH" "$SCRIPT" "$GOOD" > "$TMP/no-scanner.log" 2>&1 || status=$?
+if [[ "$status" -eq 1 ]] &&
+   grep -Fq 'FAIL: binary string audit requires strings or llvm-strings' "$TMP/no-scanner.log"; then
+    echo "PASS: missing string scanner fails the audit"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: missing string scanner did not fail the audit with a diagnostic"
+    cat "$TMP/no-scanner.log"
+    FAIL=$((FAIL + 1))
+fi
+
 REFERENCES=(
     'https://web.dev/cross-origin-isolation-guide/'
     'https://code.visualstudio.com/docs/editor/codebasics#_multicursor-modifier).'

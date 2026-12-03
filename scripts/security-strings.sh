@@ -58,10 +58,14 @@ fi
 echo "File: $BINARY"
 echo ""
 
-# Check for strings command (needs binutils on some MSYS2 setups)
-if ! command -v strings &>/dev/null; then
-    echo "SKIP: 'strings' command not available"
-    exit 0
+# Windows CLANG runners provide the LLVM implementation.
+if command -v strings &>/dev/null; then
+    STRINGS_TOOL=strings
+elif command -v llvm-strings &>/dev/null; then
+    STRINGS_TOOL=llvm-strings
+else
+    echo "FAIL: binary string audit requires strings or llvm-strings" >&2
+    exit 1
 fi
 
 # Extract all printable strings (min length 4)
@@ -69,7 +73,7 @@ STRINGS_FILE=$(mktemp)
 SEC_CMDS=$(mktemp)
 SEC_CREDS=$(mktemp)
 trap 'rm -f "$STRINGS_FILE" "$SEC_CMDS" "$SEC_CREDS"' EXIT
-strings -n 4 "$BINARY" | sort -u > "$STRINGS_FILE"
+"$STRINGS_TOOL" -n 4 "$BINARY" | sort -u > "$STRINGS_FILE"
 
 # Remove only byte-for-byte reviewed strings from the named detector candidates.
 # Hash the entire extracted line, excluding its line terminator, without trimming
