@@ -41,6 +41,28 @@ touch "$CALLER_ROOT/sentinel"
     [[ ! -e "$private_root" ]] || fail "normal cleanup left its private root"
 )
 [[ -f "$CALLER_ROOT/sentinel" ]] || fail "cleanup touched the caller root"
+DAEMON_FIXTURE="$WORKDIR/daemon-fixture"
+cat > "$DAEMON_FIXTURE" <<'EOF'
+#!/usr/bin/env bash
+case "$2:$CBM_TEST_RUNTIME_STATUS" in
+    status:stopped) printf 'daemon: not running\r\n'; exit 1 ;;
+    status:unresponsive) printf 'daemon: not responding\n'; exit 1 ;;
+    *) exit 7 ;;
+esac
+EOF
+chmod +x "$DAEMON_FIXTURE"
+(
+    source "$ROOT/scripts/test-runtime.sh"
+    cbm_test_runtime_init
+    private_root="$CBM_TEST_RUNTIME_ROOT"
+    touch "$private_root/runtime/fixture"
+    CBM_TEST_RUNTIME_STATUS=unresponsive cbm_test_runtime_cleanup "$DAEMON_FIXTURE"
+    [[ -f "$private_root/runtime/fixture" ]] ||
+        fail "cleanup removed the runtime of an unresponsive daemon"
+    CBM_TEST_RUNTIME_STATUS=stopped cbm_test_runtime_cleanup "$DAEMON_FIXTURE"
+    [[ ! -e "$private_root" ]] ||
+        fail "cleanup kept the runtime after the daemon confirmed it was stopped"
+)
 for slot in 1 2; do
     (
         source "$ROOT/scripts/test-runtime.sh"

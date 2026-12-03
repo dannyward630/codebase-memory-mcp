@@ -105,6 +105,20 @@ _cbm_test_runtime_daemon() {
         CBM_CACHE_DIR="$_CBM_TEST_RUNTIME_PRODUCT_CACHE" "$1" daemon "$2"
 }
 
+_cbm_test_runtime_daemon_state() {
+    local output rc=0
+    output="$(_cbm_test_runtime_daemon "$1" status 2>/dev/null)" || rc=$?
+    if (( rc == 0 )); then
+        return 0
+    fi
+    local first_line="${output%%$'\n'*}"
+    # The CLI also exits 1 when an endpoint owner is alive but unresponsive.
+    if (( rc == 1 )) && [[ "${first_line%$'\r'}" == "daemon: not running" ]]; then
+        return 1
+    fi
+    return 2
+}
+
 # The supervisor resolves one resource policy per index and hands it to the
 # worker in argv; a worker that finds no complete policy refuses to start rather
 # than index unbounded. A shell test that spawns `cli --index-worker` itself
@@ -118,7 +132,7 @@ cbm_test_index_worker_policy_json() {
 
 cbm_test_runtime_cleanup() {
     local binary="${1:-}" root="$_CBM_TEST_RUNTIME_CREATED_ROOT"
-    local name="${_CBM_TEST_RUNTIME_CREATED_ROOT##*/}" runtime_entry="" active=0
+    local name="${_CBM_TEST_RUNTIME_CREATED_ROOT##*/}" runtime_entry="" state=0
     [[ -n "$root" ]] || return 0
     case "$name" in
         cbmrt.?*|cbmrt-?*) ;;
@@ -148,21 +162,19 @@ cbm_test_runtime_cleanup() {
             _cbm_test_runtime_error "cannot check the private daemon; leaving $root"
             return 0
         }
-        if _cbm_test_runtime_daemon "$binary" status >/dev/null 2>&1; then
-            active=1
+        _cbm_test_runtime_daemon_state "$binary" || state=$?
+        if (( state == 0 )); then
             _cbm_test_runtime_daemon "$binary" stop >/dev/null 2>&1 || true
-            for _attempt in {1..50}; do
-                if ! _cbm_test_runtime_daemon "$binary" status >/dev/null 2>&1; then
-                    active=0
-                    break
-                fi
+            local poll_until=$((SECONDS + 5))
+            while (( SECONDS < poll_until )); do
+                _cbm_test_runtime_daemon_state "$binary" || { state=$?; break; }
                 sleep 0.1
             done
         fi
-    fi
-    if (( active )); then
-        _cbm_test_runtime_error "private daemon is still active; leaving $root"
-        return 0
+        if (( state != 1 )); then
+            _cbm_test_runtime_error "private daemon could not be confirmed stopped; leaving $root"
+            return 0
+        fi
     fi
     if rm -rf -- "$root"; then
         _CBM_TEST_RUNTIME_CREATED_ROOT=""
