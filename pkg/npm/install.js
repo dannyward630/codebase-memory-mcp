@@ -623,9 +623,15 @@ function installWindowsBinaryAtomically(sourceDir, destDir, verifier = verifyCan
 
 function extractZipOnWindows(
   archivePath, destPath, requiredNames, extractNames,
-  maxMembers = MAX_ARCHIVE_MEMBERS, shell = 'powershell',
+  maxMembers = MAX_ARCHIVE_MEMBERS,
 ) {
   requireRegularArchive(archivePath);
+  // Select the Windows-provided shell without searching the project or PATH.
+  const systemRoot = process.env.SystemRoot;
+  if (!systemRoot || !/^[a-z]:[\\/]/i.test(systemRoot)) {
+    throw new Error('zip extraction requires an absolute Windows SystemRoot');
+  }
+  const shell = path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   // -EncodedCommand is a constant program. Paths travel only through the child
   // environment and are consumed with -LiteralPath, so PowerShell never parses
   // user/TEMP path bytes as source code or wildcard syntax.
