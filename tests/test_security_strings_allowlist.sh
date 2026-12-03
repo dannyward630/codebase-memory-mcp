@@ -258,8 +258,8 @@ if [[ -n "$UI_BINARY" ]]; then
     fi
     EXPECTED_HASHES=(
         0d9431238bb1665cc08548a02889077577f6a5e2f7f945ccc8c5128cefa7d688
-        91e70ce96dc9392c3091e0e06a838ad43a0c625b007e9e2ff6256a6d4824e9f2
-        6e393242a92967b3d1bd03420d0bdfc42b80f18407ef393652580483d2177633
+        ab18040c5a5254fdd1de3dbc98e800490fe6e692b1486099ebe5d72c65f29563
+        2d1eb639e13a513ae2e77912911882edb803115a1ef7e95d2ff05b8450d8497a
     )
     # Extract from the real artifact. An omitted or changed reviewed line is a
     # failure, never a silently absent fixture. This runs only when requested,

@@ -166,7 +166,7 @@ ALLOWED_URLS=(
 )
 
 # Exact documentation/license/example tokens embedded by pinned UI dependencies:
-# Monaco 0.56.0, Transformers.js 4.2.0, ONNX Runtime, and the Markdown renderer.
+# Monaco 0.58.0, Transformers.js 4.2.0, ONNX Runtime, and the Markdown renderer.
 # The URL extractor retains closing Markdown punctuation; keep those exact bytes
 # too. These are references in diagnostics, editor help, and operator schemas,
 # not download-host permissions. No sibling path or hostname inherits an entry.
@@ -273,7 +273,7 @@ if [ -s "$SEC_CMDS" ]; then
         audit_grep -vE "$allow" "$SEC_CMDS" > "${SEC_CMDS}.tmp"
         mv "${SEC_CMDS}.tmp" "$SEC_CMDS"
     done
-    # Monaco 0.56.0 shell tokenizer: wget/telnet occur in its command keyword
+    # Monaco 0.58.0 shell tokenizer: wget/telnet occur in its command keyword
     # array. Reviewed full line: assets/shell-DiJ1NA_G.js:1 (2,934 bytes).
     filter_reviewed_lines "$SEC_CMDS" \
         0d9431238bb1665cc08548a02889077577f6a5e2f7f945ccc8c5128cefa7d688
@@ -294,18 +294,13 @@ echo "--- Credential pattern detection ---"
 CRED_PATTERNS='password=|secret=|api_key=|apikey=|auth_token=|private_key='
 audit_grep -iE "$CRED_PATTERNS" "$STRINGS_FILE" > "$SEC_CREDS"
 if [ -s "$SEC_CREDS" ]; then
-    # Monaco 0.56.0 quick-input password mode is a boolean/UI property, not a
-    # credential. Reviewed full lines of the graph-ui bundle as CI builds it
-    # since #2068: 15,644 and 72,472 bytes; every match is the input box's
-    # password-mode flag (_password=!1, password=!!e.password,
-    # inputBox.password=this.password, inputBox.password=!1). The same two lines
-    # appear on every platform. These hashes exempt no command or URL.
-    # If a rebuilt bundle changes these bytes, review the lines locally before
-    # replacing the hashes (the 09-09 pair for
-    # assets/index-B4p3fUhm.js stopped matching with #2068).
+    # Monaco 0.58.0 uses password properties for the quick-input display mode.
+    # Two reviewed lines in the Graph UI bundle (16,190 and 77,670 bytes)
+    # initialize, set, or copy that boolean flag. These hashes exempt only
+    # the credential detector. Review any changed line locally before updating.
     filter_reviewed_lines "$SEC_CREDS" \
-        8b4df6dea02b9433ac5b7ddb9f186c0f38c9f016fa8c610aa9ef987ae4bd81cf \
-        e4ef9bacb65321a35ae24f154aede5ea157d7c2f7e084c1c6adcd4d33b520325
+        ab18040c5a5254fdd1de3dbc98e800490fe6e692b1486099ebe5d72c65f29563 \
+        2d1eb639e13a513ae2e77912911882edb803115a1ef7e95d2ff05b8450d8497a
 fi
 if [ -s "$SEC_CREDS" ]; then
     echo "BLOCKED: Credential patterns found in binary: $(wc -l < "$SEC_CREDS") matching lines"
