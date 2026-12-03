@@ -49,6 +49,15 @@ if (-not $BaseUri -or -not $BaseUri.IsAbsoluteUri -or
     exit 1
 }
 
+function Wait-CbmDownloadTask {
+    param([System.Threading.Tasks.Task]$Task,
+          [System.Threading.CancellationToken]$Token)
+
+    # Keep the wait bounded even when the underlying stream ignores cancellation.
+    $Task.Wait($Token)
+    $Task.GetAwaiter().GetResult()
+}
+
 function Invoke-CbmDownload {
     param([Parameter(Mandatory=$true)][string]$Url,
           [Parameter(Mandatory=$true)][string]$OutFile,
@@ -58,7 +67,11 @@ function Invoke-CbmDownload {
     $handler = New-Object System.Net.Http.HttpClientHandler
     $handler.AllowAutoRedirect = $false
     $client = New-Object -TypeName System.Net.Http.HttpClient -ArgumentList $handler
-    $client.Timeout = [TimeSpan]::FromMinutes(10)
+    $client.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan
+    # ResponseHeadersRead stops HttpClient's timeout at the response headers.
+    # Share one deadline across redirects and streaming the response body.
+    $deadline = [System.Threading.CancellationTokenSource]::new([TimeSpan]::FromMinutes(10))
+    $token = $deadline.Token
     try {
         for ($redirects = 0; $redirects -le 5; $redirects++) {
             $allowed = $current.IsAbsoluteUri -and
@@ -69,9 +82,10 @@ function Invoke-CbmDownload {
             if (-not $allowed) {
                 throw "download redirect escaped the allowed transport: $current"
             }
-            $response = $client.GetAsync(
-                $current, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead
-            ).GetAwaiter().GetResult()
+            $request = $client.GetAsync(
+                $current, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $token
+            )
+            $response = Wait-CbmDownloadTask $request $token
             try {
                 $status = [int]$response.StatusCode
                 if ($status -in @(301, 302, 303, 307, 308)) {
@@ -84,7 +98,7 @@ function Invoke-CbmDownload {
                 if (-not $response.IsSuccessStatusCode) {
                     throw "HTTP $status for $current"
                 }
-                $input = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+                $input = Wait-CbmDownloadTask ($response.Content.ReadAsStreamAsync()) $token
                 try {
                     $output = [System.IO.File]::Open(
                         $OutFile, [System.IO.FileMode]::Create,
@@ -92,13 +106,14 @@ function Invoke-CbmDownload {
                         [System.IO.FileShare]::None)
                     try {
                         if ($MaxBytes -eq 0) {
-                            $input.CopyTo($output)
+                            $null = Wait-CbmDownloadTask ($input.CopyToAsync($output, 81920, $token)) $token
                         } else {
                             $buffer = New-Object byte[] 65536
                             $remaining = $MaxBytes
                             while ($true) {
                                 # Read at most one byte beyond the limit to detect overflow.
-                                $count = $input.Read($buffer, 0, [Math]::Min($buffer.Length, $remaining + 1))
+                                $readSize = [Math]::Min($buffer.Length, $remaining + 1)
+                                $count = Wait-CbmDownloadTask ($input.ReadAsync($buffer, 0, $readSize, $token)) $token
                                 if ($count -eq 0) { break }
                                 if ($count -gt $remaining) {
                                     throw "download exceeds the $MaxBytes-byte safety limit: $current"
@@ -113,7 +128,13 @@ function Invoke-CbmDownload {
             } finally { $response.Dispose() }
         }
         throw "too many download redirects"
+    } catch {
+        if ($deadline.IsCancellationRequested) {
+            throw "download timed out: $Url"
+        }
+        throw
     } finally {
+        $deadline.Dispose()
         $client.Dispose()
         $handler.Dispose()
     }
