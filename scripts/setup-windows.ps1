@@ -291,8 +291,11 @@ if ($FromSource) {
     # A fresh staging directory of its own with an owner-only DACL, the
     # way install.ps1 stages its own download. The ACL is best effort: a
     # filesystem that cannot carry one must not fail the install.
-    $stageDir = Join-Path ([System.IO.Path]::GetTempPath()) "cbm-setup-$(Get-Random)"
-    New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+    # Reserve an unpredictable name without reusing an existing path.
+    $stageDir = Join-Path ([System.IO.Path]::GetTempPath()) (
+        "cbm-setup-" + [guid]::NewGuid().ToString("N")
+    )
+    New-Item -ItemType Directory -Path $stageDir -ErrorAction Stop | Out-Null
     try {
         $stageAcl = New-Object System.Security.AccessControl.DirectorySecurity
         $stageAcl.SetAccessRuleProtection($true, $false)
