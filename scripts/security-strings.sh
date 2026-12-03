@@ -165,6 +165,9 @@ ALLOWED_UI_REFERENCE_URLS=(
     "https://tinyurl.com/sudb9s96),"
     "https://ieeexplore.ieee.org/document/1163711"
     "https://code.visualstudio.com/docs/editor/codebasics#_find-and-replace)"
+    "https://code.visualstudio.com/docs/editor/codebasics#_find-and-replace"
+    # License notice carried by Monaco's bundled DOMPurify.
+    "https://github.com/babel/babel/blob/main/packages/babel-helpers/LICENSE"
     # Sample link insertion text in the Monaco Markdown editor.
     "https://microsoft.com)"
     "https://github.com/syntax-tree/hast-util-to-jsx-runtime"

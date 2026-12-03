@@ -140,6 +140,8 @@ REFERENCES=(
     'https://tinyurl.com/sudb9s96),'
     'https://ieeexplore.ieee.org/document/1163711'
     'https://code.visualstudio.com/docs/editor/codebasics#_find-and-replace)'
+    'https://code.visualstudio.com/docs/editor/codebasics#_find-and-replace'
+    'https://github.com/babel/babel/blob/main/packages/babel-helpers/LICENSE'
     'https://microsoft.com)'
     'https://github.com/syntax-tree/hast-util-to-jsx-runtime'
     'https://github.com/microsoft/vscode/issues/new'
