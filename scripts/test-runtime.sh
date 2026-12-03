@@ -100,10 +100,33 @@ cbm_test_runtime_init() {
     export CBM_RUNTIME_DIR="$product_runtime" CBM_CACHE_DIR="$product_cache"
 }
 
-_cbm_test_runtime_daemon() {
-    CBM_RUNTIME_DIR="$_CBM_TEST_RUNTIME_PRODUCT_RUNTIME" \
-        CBM_CACHE_DIR="$_CBM_TEST_RUNTIME_PRODUCT_CACHE" "$1" daemon "$2"
-}
+_cbm_test_runtime_daemon() (
+    local binary="$1" action="$2" seconds=8 timer=""
+    # The native stop request may spend 3 seconds probing and 10 stopping.
+    [[ "$action" != stop ]] || seconds=20
+    export CBM_RUNTIME_DIR="$_CBM_TEST_RUNTIME_PRODUCT_RUNTIME"
+    export CBM_CACHE_DIR="$_CBM_TEST_RUNTIME_PRODUCT_CACHE"
+    timer="$(command -v timeout || command -v gtimeout)" || timer=""
+    if [[ -n "$timer" ]]; then
+        "$timer" -s KILL "$seconds" "$binary" daemon "$action"
+    elif command -v python3 >/dev/null 2>&1; then
+        if command -v cygpath >/dev/null 2>&1; then
+            binary="$(cygpath -m "$binary")" || return 125
+        fi
+        python3 - "$seconds" "$binary" "$action" <<'PY'
+import subprocess
+import sys
+
+try:
+    sys.exit(subprocess.call([sys.argv[2], "daemon", sys.argv[3]], timeout=int(sys.argv[1])))
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+PY
+    else
+        # No supported way to bound the probe. Leave runtime state alone.
+        return 125
+    fi
+)
 
 _cbm_test_runtime_daemon_state() {
     local output rc=0
