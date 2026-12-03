@@ -268,12 +268,13 @@ if ($FromSource) {
     $loopbackHttp = (
         $installerUri -and $installerUri.IsAbsoluteUri -and
         $installerUri.Scheme -eq "http" -and $installerUri.IsLoopback -and
+        ($installerUrl -cmatch '^http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?([/?\x23].*)?$') -and
         [string]::IsNullOrEmpty($installerUri.UserInfo)
     )
     if (-not $installerUri -or -not $installerUri.IsAbsoluteUri -or
         ($installerUri.Scheme -ne "https" -and -not $loopbackHttp) -or
         -not [string]::IsNullOrEmpty($installerUri.UserInfo)) {
-        Write-Fail "Refusing non-HTTPS installer URL: $installerUrl"
+        Write-Fail "Installer URL requires HTTPS without credentials or an exact HTTP loopback address"
         exit 1
     }
 

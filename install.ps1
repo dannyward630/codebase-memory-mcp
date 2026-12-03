@@ -40,12 +40,13 @@ try { $BaseUri = [Uri]$BaseUrl } catch { $BaseUri = $null }
 $AllowLoopbackHttp = (
     $BaseUri -and $BaseUri.IsAbsoluteUri -and
     $BaseUri.Scheme -eq "http" -and $BaseUri.IsLoopback -and
+    ($BaseUrl -cmatch '^http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?([/?\x23].*)?$') -and
     [string]::IsNullOrEmpty($BaseUri.UserInfo)
 )
 if (-not $BaseUri -or -not $BaseUri.IsAbsoluteUri -or
     ($BaseUri.Scheme -ne "https" -and -not $AllowLoopbackHttp) -or
     -not [string]::IsNullOrEmpty($BaseUri.UserInfo)) {
-    Write-Host "error: refusing non-HTTPS download URL: $BaseUrl" -ForegroundColor Red
+    Write-Host "error: download URL requires HTTPS without credentials or an exact HTTP loopback address" -ForegroundColor Red
     exit 1
 }
 
@@ -66,6 +67,7 @@ function Invoke-CbmDownload {
     $current = [Uri]$Url
     $handler = New-Object System.Net.Http.HttpClientHandler
     $handler.AllowAutoRedirect = $false
+    $handler.UseProxy = -not $AllowLoopbackHttp
     $client = New-Object -TypeName System.Net.Http.HttpClient -ArgumentList $handler
     $client.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan
     # ResponseHeadersRead stops HttpClient's timeout at the response headers.
@@ -80,7 +82,7 @@ function Invoke-CbmDownload {
                  ($AllowLoopbackHttp -and $current.Scheme -eq "http" -and
                   $current.IsLoopback))
             if (-not $allowed) {
-                throw "download redirect escaped the allowed transport: $current"
+                throw "download redirect escaped the allowed transport"
             }
             $request = $client.GetAsync(
                 $current, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead, $token
@@ -89,6 +91,9 @@ function Invoke-CbmDownload {
             try {
                 $status = [int]$response.StatusCode
                 if ($status -in @(301, 302, 303, 307, 308)) {
+                    if ($AllowLoopbackHttp) {
+                        throw "refusing redirect from loopback download"
+                    }
                     if ($redirects -eq 5 -or -not $response.Headers.Location) {
                         throw "invalid or excessive download redirect from $current"
                     }
