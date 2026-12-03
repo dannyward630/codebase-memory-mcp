@@ -16,6 +16,7 @@
 #
 # Output: memlab-<label>.jsonl  (a waste-layer dump at every request-stage phase mark)
 #         memlab-<label>.log    (daemon log with mem.census lines)
+# The label is a filename component in the current directory.
 # Analyse with: scripts/memlab-report.py memlab-<label>.jsonl --census memlab-<label>.log \
 #                   --binary <binary>
 set -u
@@ -23,6 +24,13 @@ set -u
 BINARY="${1:?usage: memlab.sh <binary> [requests] [label]}"
 REQUESTS="${2:-200}"
 LABEL="${3:-$(uname -s | tr '[:upper:]' '[:lower:]')}"
+
+case "$LABEL" in
+    *[[:cntrl:]]*|*['<>:"/\|?*']*)
+        echo "FAIL: label must be a single portable filename component" >&2
+        exit 2
+        ;;
+esac
 
 if [ ! -x "$BINARY" ]; then
     echo "FAIL: $BINARY is not executable" >&2

@@ -73,6 +73,19 @@ grep -q 'run this driver through scripts/memlab.sh' "$WORKDIR/direct.out" ||
 
 # memlab writes its profile and log into $PWD, hence the cwd change. It is
 # tracked without an executable bit, so run it through bash.
+for label in 'nested/profile' 'nested\profile' 'profile:notes' $'profile\nnotes'; do
+    memlab_rc=0
+    (
+        cd "$WORKDIR/cwd"
+        PATH="$SHIM_DIR:$PATH" CBM_MEMLAB_ENV_PROBE="$ENV_LOG" \
+            bash "$ROOT/scripts/memlab.sh" "$DUMMY_BINARY" 1 "$label" > "$WORKDIR/label.out" 2>&1
+    ) || memlab_rc=$?
+    [[ "$memlab_rc" -eq 2 ]] || fail "memlab accepted an invalid output label"
+    grep -q 'label must be a single portable filename component' "$WORKDIR/label.out" ||
+        fail "memlab did not diagnose the invalid output label"
+done
+[[ ! -e "$ENV_LOG" ]] || fail "memlab reached its driver with an invalid output label"
+
 memlab_rc=0
 (
     cd "$WORKDIR/cwd"
@@ -80,9 +93,10 @@ memlab_rc=0
     CBM_CACHE_DIR="$CALLER_CACHE" \
     CBM_RUNTIME_DIR="$CALLER_RUNTIME" \
     CBM_MEMLAB_ENV_PROBE="$ENV_LOG" \
-        bash "$ROOT/scripts/memlab.sh" "$DUMMY_BINARY" 1 probe > "$WORKDIR/memlab.out" 2>&1
+        bash "$ROOT/scripts/memlab.sh" "$DUMMY_BINARY" 1 'probe notes' > "$WORKDIR/memlab.out" 2>&1
 ) || memlab_rc=$?
 [[ "$memlab_rc" -eq 7 ]] || fail "memlab did not propagate the driver's exit status"
+[[ -f "$WORKDIR/cwd/memlab-probe notes.log" ]] || fail "memlab did not write a log for a label with spaces"
 
 [[ -s "$ENV_LOG" ]] || fail "memlab did not reach its driver"
 
