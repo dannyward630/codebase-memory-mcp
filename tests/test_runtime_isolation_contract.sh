@@ -63,6 +63,27 @@ chmod +x "$DAEMON_FIXTURE"
     [[ ! -e "$private_root" ]] ||
         fail "cleanup kept the runtime after the daemon confirmed it was stopped"
 )
+# A timed-out controller must also preserve the runtime.
+mkdir "$WORKDIR/timer-bin"
+cat > "$WORKDIR/timer-bin/timeout" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "$CBM_TIMER_PROBE"
+exit 124
+EOF
+chmod +x "$WORKDIR/timer-bin/timeout"
+(
+    source "$ROOT/scripts/test-runtime.sh"
+    cbm_test_runtime_init
+    private_root="$CBM_TEST_RUNTIME_ROOT"
+    touch "$private_root/runtime/fixture"
+    PATH="$WORKDIR/timer-bin:$PATH" CBM_TIMER_PROBE="$WORKDIR/timer.args" \
+        CBM_TEST_RUNTIME_STATUS=stopped cbm_test_runtime_cleanup "$DAEMON_FIXTURE"
+    [[ -f "$private_root/runtime/fixture" ]] ||
+        fail "cleanup removed runtime files when the status probe timed out"
+    grep -Fq -- '-s KILL 8' "$WORKDIR/timer.args" ||
+        fail "cleanup missed the status deadline"
+    CBM_TEST_RUNTIME_STATUS=stopped cbm_test_runtime_cleanup "$DAEMON_FIXTURE"
+)
 for slot in 1 2; do
     (
         source "$ROOT/scripts/test-runtime.sh"
