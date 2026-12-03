@@ -18,7 +18,7 @@ on:
         required: false
         type: string
       replace:
-        description: "Replace existing release if it exists"
+        description: "Replace an existing GitHub release without moving a published Go module tag"
         required: false
         type: boolean
         default: false
@@ -80,6 +80,22 @@ jobs:
             echo "version OK: $VERSION"
           else
             echo "::error::version must be v-prefixed semver (vX.Y.Z), got '$VERSION'"
+            exit 1
+          fi
+
+      - name: Check existing Go module version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          tag="refs/tags/pkg/go/$VERSION"
+          if ! published=$(git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+            ls-remote --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$tag"); then
+            echo "::error::Could not verify whether Go module version $VERSION already exists"
+            exit 1
+          fi
+          if [[ -n "$published" && "${published%%$'\t'*}" != "$GITHUB_SHA" ]]; then
+            echo "::error::Go module version $VERSION already points to a different Git object. Choose a new version."
             exit 1
           fi
 
@@ -716,4 +732,4 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
-            push --force origin "$GITHUB_SHA:refs/tags/pkg/go/$VERSION"
+            push origin "$GITHUB_SHA:refs/tags/pkg/go/$VERSION"

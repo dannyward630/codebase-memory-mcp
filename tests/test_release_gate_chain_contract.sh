@@ -158,8 +158,10 @@ if (needs("publish-go") != "[publish-final]"
     failures.append("publish-go: require the public release job to succeed before tagging")
 if "pkg/go/" in blocks.get("release-draft", ""):
     failures.append("release-draft: must not publish the Go module tag")
-if '"$GITHUB_SHA:refs/tags/pkg/go/$VERSION"' not in go_publish:
-    failures.append("publish-go: push the nested module tag at the dispatched SHA")
+if 'push origin "$GITHUB_SHA:refs/tags/pkg/go/$VERSION"' not in go_publish:
+    failures.append("publish-go: push the nested module tag at the dispatched SHA without force")
+if "ls-remote --refs" not in blocks.get("preflight", "") or "refs/tags/pkg/go/" not in blocks.get("preflight", ""):
+    failures.append("preflight: check whether the Go module version already exists")
 
 # 3. Candidate selection is part of the reusable build boundary. Native jobs
 #    may upload only candidate pairs; the reusable workflow must not complete
