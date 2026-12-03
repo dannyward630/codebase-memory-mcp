@@ -39,6 +39,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Git Bash can pass a module path from a different PowerShell installation.
+$securityModule = Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1'
+Import-Module -Name $securityModule
+
 if ($PruneStale) {
     Get-ChildItem -LiteralPath $env:USERPROFILE -Directory -Filter "$Prefix*" `
         -ErrorAction SilentlyContinue |
@@ -59,16 +63,25 @@ function Set-ProtectedAcl([string]$Path) {
     $acl.SetOwner($sid)
     $acl.SetAccessRuleProtection($true, $false)
     $acl.AddAccessRule($rule) | Out-Null
-    Set-Acl -LiteralPath $Path -AclObject $acl
+    Microsoft.PowerShell.Security\Set-Acl -LiteralPath $Path -AclObject $acl
 }
 
 $root = Join-Path $env:USERPROFILE ($Prefix + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $root | Out-Null
-Set-ProtectedAcl $root
+try {
+    Set-ProtectedAcl $root
 
-foreach ($dir in $ProtectDir) {
-    New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    Set-ProtectedAcl $dir
+    foreach ($dir in $ProtectDir) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        Set-ProtectedAcl $dir
+    }
+} catch {
+    try {
+        [IO.Directory]::Delete($root)
+    } catch {
+        Write-Warning "Could not remove the temporary root at $root after setup failed."
+    }
+    throw
 }
 
 Write-Output $root
