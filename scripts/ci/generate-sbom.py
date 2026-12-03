@@ -9,10 +9,9 @@ workflow run-blocks.
 Usage: scripts/ci/generate-sbom.py <version>   (e.g. v0.9.1)
 
 SQLite's version comes from the vendored amalgamation. The Graph UI lockfile
-provides the Monaco and embedded DOMPurify versions and DOMPurify's declared
-license. Keep the remaining versionInfo entries in sync with the vendored
-trees. The authoritative
-per-grammar license list is internal/cbm/vendored/grammars/MANIFEST.md.
+provides the versions and declared licenses of Monaco and its embedded npm
+packages. Keep the remaining versionInfo entries in sync with the vendored
+trees. See internal/cbm/vendored/grammars/MANIFEST.md for per-grammar licenses.
 """
 from __future__ import annotations
 
@@ -23,6 +22,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 if len(sys.argv) != 2 or sys.argv[1] in {"-h", "--help"}:
     print(__doc__.strip(), file=sys.stderr)
@@ -50,31 +50,48 @@ if sqlite_version != sqlite_header_version:
         f"but sqlite3.h is {sqlite_header_version}"
     )
 
+def npm_sbom_package(package_id: str, name: str, entry: dict, comment: str) -> dict:
+    version = entry["version"]
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", version):
+        raise ValueError(f"Expected an exact {name} version, got {version!r}")
+    license_id = entry["license"]
+    if not isinstance(license_id, str) or not license_id.strip():
+        raise ValueError(f"Missing {name} license declaration")
+    return {
+        "SPDXID": f"SPDXRef-Package-{package_id}",
+        "name": name,
+        "versionInfo": version,
+        "licenseDeclared": license_id,
+        "downloadLocation": entry["resolved"],
+        "filesAnalyzed": False,
+        "externalRefs": [
+            {
+                "referenceCategory": "PACKAGE-MANAGER",
+                "referenceType": "purl",
+                "referenceLocator": f"pkg:npm/{quote(name)}@{version}",
+            },
+        ],
+        "comment": comment,
+    }
+
+
 lockfile = Path("graph-ui/package-lock.json")
 try:
     packages = json.loads(lockfile.read_text(encoding="utf-8"))["packages"]
     monaco_path = "node_modules/monaco-editor"
     monaco = packages[monaco_path]
-    monaco_version = monaco["version"]
-    # Monaco bundles DOMPurify. Resolve the nested entry before the hoisted one.
-    dompurify_version = monaco["dependencies"]["dompurify"]
-    dompurify = packages.get(f"{monaco_path}/node_modules/dompurify")
-    if dompurify is None:
-        dompurify = packages["node_modules/dompurify"]
-    if dompurify["version"] != dompurify_version:
-        raise ValueError(
-            f"Monaco requires DOMPurify {dompurify_version}, "
-            f"but the lock resolves {dompurify['version']}"
-        )
-    dompurify_license = dompurify["license"]
-    if not isinstance(dompurify_license, str) or not dompurify_license.strip():
-        raise ValueError("Missing DOMPurify license declaration")
-except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
-    sys.exit(f"Cannot read embedded editor versions from {lockfile}: {error}")
-
-for package, locked_version in (("monaco-editor", monaco_version), ("dompurify", dompurify_version)):
-    if not isinstance(locked_version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", locked_version):
-        sys.exit(f"Expected an exact {package} version in {lockfile}, got {locked_version!r}")
+    editor = npm_sbom_package("monaco-editor", "monaco-editor", monaco, "Bundled into the CBM Lens frontend.")
+    embedded_editor_packages = []
+    for package_id, name in (("dompurify", "dompurify"), ("marked", "marked"), ("vscode-diff", "@vscode/diff")):
+        expected = monaco["dependencies"][name]
+        embedded = packages.get(f"{monaco_path}/node_modules/{name}")
+        if embedded is None:
+            embedded = packages[f"node_modules/{name}"]
+        if embedded["version"] != expected:
+            raise ValueError(f"Monaco requires {name} {expected}, but the lock resolves {embedded['version']}")
+        embedded_editor_packages.append(npm_sbom_package(package_id, name, embedded, "Version embedded by Monaco Editor."))
+except (OSError, ValueError, KeyError, TypeError) as error:
+    sys.exit(f"Cannot read embedded editor dependencies from {lockfile}: {error}")
 
 version = sys.argv[1]
 n_grammars = len(
@@ -91,38 +108,8 @@ sbom = {
         "creators": ["Tool: codebase-memory-mcp-release-pipeline"],
     },
     "packages": [
-        {
-            "SPDXID": "SPDXRef-Package-monaco-editor",
-            "name": "monaco-editor",
-            "versionInfo": monaco_version,
-            "licenseDeclared": "MIT",
-            "downloadLocation": f"https://registry.npmjs.org/monaco-editor/-/monaco-editor-{monaco_version}.tgz",
-            "externalRefs": [
-                {
-                    "referenceCategory": "PACKAGE-MANAGER",
-                    "referenceType": "purl",
-                    "referenceLocator": f"pkg:npm/monaco-editor@{monaco_version}",
-                },
-            ],
-            "filesAnalyzed": False,
-            "comment": "Bundled into the CBM Lens frontend.",
-        },
-        {
-            "SPDXID": "SPDXRef-Package-dompurify",
-            "name": "dompurify",
-            "versionInfo": dompurify_version,
-            "licenseDeclared": dompurify_license,
-            "downloadLocation": f"https://registry.npmjs.org/dompurify/-/dompurify-{dompurify_version}.tgz",
-            "externalRefs": [
-                {
-                    "referenceCategory": "PACKAGE-MANAGER",
-                    "referenceType": "purl",
-                    "referenceLocator": f"pkg:npm/dompurify@{dompurify_version}",
-                },
-            ],
-            "filesAnalyzed": False,
-            "comment": "Version embedded by Monaco Editor.",
-        },
+        editor,
+        *embedded_editor_packages,
         {"SPDXID": "SPDXRef-Package-sqlite3", "name": "sqlite3", "versionInfo": sqlite_version, "licenseDeclared": "blessing", "downloadLocation": "https://sqlite.org", "filesAnalyzed": False},
         {"SPDXID": "SPDXRef-Package-yyjson", "name": "yyjson", "versionInfo": "0.13.0", "licenseDeclared": "MIT", "downloadLocation": "https://github.com/ibireme/yyjson", "filesAnalyzed": False},
         {"SPDXID": "SPDXRef-Package-mimalloc", "name": "mimalloc", "versionInfo": "3.7.1", "licenseDeclared": "MIT", "downloadLocation": "https://github.com/microsoft/mimalloc", "filesAnalyzed": False},
@@ -150,10 +137,11 @@ sbom = {
     ],
     "relationships": [
         {
-            "spdxElementId": "SPDXRef-Package-monaco-editor",
+            "spdxElementId": editor["SPDXID"],
             "relationshipType": "CONTAINS",
-            "relatedSpdxElement": "SPDXRef-Package-dompurify",
-        },
+            "relatedSpdxElement": package["SPDXID"],
+        }
+        for package in embedded_editor_packages
     ],
 }
 sbom["documentDescribes"] = [package["SPDXID"] for package in sbom["packages"]]
