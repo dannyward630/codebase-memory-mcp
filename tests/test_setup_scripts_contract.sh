@@ -73,8 +73,12 @@ fi
 if grep -q 'env:TEMP' "$SETUP_PS1"; then
     fail "scripts/setup-windows.ps1 must stage in a fresh directory of its own, not directly under %TEMP%"
 fi
-grep -q 'GetTempPath' "$SETUP_PS1" && grep -q 'Get-Random' "$SETUP_PS1" ||
-    fail "scripts/setup-windows.ps1 must stage in a freshly created private directory (as install.ps1 does)"
+grep -q 'GetTempPath' "$SETUP_PS1" && grep -q 'NewGuid' "$SETUP_PS1" &&
+    grep -Fq 'New-Item -ItemType Directory -Path $stageDir -ErrorAction Stop' "$SETUP_PS1" ||
+    fail "scripts/setup-windows.ps1 must reserve an exclusive staging directory"
+if grep -Eq 'New-Item .*-Path \$stageDir.*-Force' "$SETUP_PS1"; then
+    fail "scripts/setup-windows.ps1 must not reuse a colliding staging path"
+fi
 
 # No PowerShell parser is available on every host; a bracket balance over the
 # file with comments and quoted strings removed still catches a truncated or
