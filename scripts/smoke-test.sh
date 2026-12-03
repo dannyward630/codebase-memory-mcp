@@ -1043,6 +1043,21 @@ if [ "$VERSION_LINES" -ne 1 ]; then
 fi
 echo "OK: version output is clean single line"
 
+# A regular file cannot be the coordinated cache. The rejection must explain
+# what to change, before the MCP frontend attempts to start the daemon.
+invalid_cache="$TMPDIR/cache-is-a-file"
+touch "$invalid_cache"
+if invalid_cache_output=$(CBM_CACHE_DIR="$invalid_cache" "$BINARY" </dev/null 2>&1); then
+  echo "FAIL: MCP startup accepted a regular file as CBM_CACHE_DIR"
+  exit 1
+fi
+if ! grep -Fq "CBM_CACHE_DIR could not be resolved or created as a directory" <<< "$invalid_cache_output"; then
+  echo "FAIL: MCP startup did not explain the invalid CBM_CACHE_DIR"
+  echo "$invalid_cache_output"
+  exit 1
+fi
+echo "OK: invalid cache root reports the CBM_CACHE_DIR remedy"
+
 echo ""
 echo "=== Phase 5: MCP stdio transport (agent handshake) ==="
 

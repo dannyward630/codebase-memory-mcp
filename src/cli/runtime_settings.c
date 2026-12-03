@@ -229,23 +229,35 @@ void cbm_runtime_settings_wait_for_writers(sqlite3 *db) {
         sqlite3_busy_handler(db, settings_busy_wait, NULL);
 }
 
-static bool canonical_cache_path(const char *cache, char out[SETTINGS_PATH_CAP], bool create) {
+static bool canonical_cache_path(const char *cache, char out[SETTINGS_PATH_CAP], bool create,
+                                 const char **detail) {
     if (!cache || !cache[0])
         return false;
     bool ready = cbm_canonical_path(cache, out, SETTINGS_PATH_CAP);
     if (!ready && create && cbm_mkdir_p(cache, 0700))
         ready = cbm_canonical_path(cache, out, SETTINGS_PATH_CAP);
-    if (!ready || !cbm_is_dir(out))
+    if (!ready || !cbm_is_dir(out)) {
+        if (detail)
+            *detail = "CBM_CACHE_DIR could not be resolved or created as a directory. "
+                      "Set it to an accessible local directory you own.";
         return false;
+    }
     cbm_normalize_path_sep(out);
-    return cbm_daemon_ipc_private_directory_secure(out);
+    if (cbm_daemon_ipc_private_directory_secure(out))
+        return true;
+    if (detail) {
+        const char *validation = cbm_daemon_ipc_validation_detail();
+        if (validation[0])
+            *detail = validation;
+    }
+    return false;
 }
 
 static sqlite3 *settings_open(const char *cache) {
     if (!cache || !cache[0] || strlen(cache) + 12 >= SETTINGS_PATH_CAP)
         return NULL;
     char canonical[SETTINGS_PATH_CAP];
-    if (!canonical_cache_path(cache, canonical, true))
+    if (!canonical_cache_path(cache, canonical, true, NULL))
         return NULL;
     cbm_config_t *base = cbm_config_open(canonical);
     if (!base)
@@ -528,8 +540,14 @@ static sqlite3 *settings_read_snapshot(const char *path) {
 }
 
 bool cbm_runtime_settings_init(const char *cache) {
+    return cbm_runtime_settings_init_with_detail(cache, NULL);
+}
+
+bool cbm_runtime_settings_init_with_detail(const char *cache, const char **detail) {
+    if (detail)
+        *detail = NULL;
     char canonical[SETTINGS_PATH_CAP];
-    if (!canonical_cache_path(cache, canonical, true))
+    if (!canonical_cache_path(cache, canonical, true, detail))
         return false;
     if (initialized)
         return strcmp(canonical, initial_cache) == 0;
@@ -834,7 +852,7 @@ void cbm_runtime_settings_load_ui(bool *enabled, int *port) {
     if (!cache)
         return;
     char canonical[SETTINGS_PATH_CAP];
-    if (!canonical_cache_path(cache, canonical, false))
+    if (!canonical_cache_path(cache, canonical, false, NULL))
         return;
     char path[SETTINGS_PATH_CAP];
     if (snprintf(path, sizeof(path), "%s/_config.db", canonical) >= (int)sizeof(path))

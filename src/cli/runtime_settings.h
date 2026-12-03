@@ -8,6 +8,7 @@
  * subsystems. Saved environment values are immutable for this process; they
  * never enter the inherited process environment. */
 bool cbm_runtime_settings_init(const char *cache_dir);
+bool cbm_runtime_settings_init_with_detail(const char *cache_dir, const char **detail);
 bool cbm_runtime_settings_initialized(void);
 
 /* JSON API. Returned strings use CBM_MEM_CLASS_OTHER; the caller releases them
