@@ -10,10 +10,15 @@ serviced from the same steady state, which is what makes two runs comparable.
 import argparse
 import json
 import os
+import queue
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
+
+
+REQUEST_TIMEOUT_SECONDS = 300
 
 
 def rpc(proc, payload, timeout_note):
@@ -32,6 +37,26 @@ def rpc(proc, payload, timeout_note):
             continue
         if message.get("id") == payload.get("id"):
             return message
+
+
+def run_requests(proc, requests, replies):
+    for payload, note in iter(requests.get, None):
+        try:
+            replies.put(rpc(proc, payload, note))
+        except Exception as error:
+            replies.put(error)
+            return
+
+
+def request_reply(requests, replies, payload, note, timeout):
+    requests.put((payload, note))
+    try:
+        reply = replies.get(timeout=timeout)
+    except queue.Empty:
+        raise TimeoutError(f"memlab server timed out waiting for {note}") from None
+    if isinstance(reply, Exception):
+        raise reply
+    return reply
 
 
 def tool_failed(reply):
@@ -88,16 +113,24 @@ def main():
         text=True,
         bufsize=1,
     )
+    requests = queue.SimpleQueue()
+    replies = queue.SimpleQueue()
+    worker = threading.Thread(target=run_requests, args=(proc, requests, replies), daemon=True)
+
+    def call(payload, note):
+        return request_reply(requests, replies, payload, note, REQUEST_TIMEOUT_SECONDS)
+
     served = 0
     failures = 0
     try:
-        rpc(proc, {"jsonrpc": "2.0", "id": 0, "method": "initialize",
+        worker.start()
+        call({"jsonrpc": "2.0", "id": 0, "method": "initialize",
                    "params": {"protocolVersion": "2024-11-05", "capabilities": {},
                               "clientInfo": {"name": "memlab", "version": "1"}}},
             "initialize")
         project = None
         if not args.skip_index:
-            indexed = rpc(proc, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            indexed = call({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                  "params": {"name": "index_repository",
                                             "arguments": {"repo_path": args.corpus}}},
                           "index_repository")
@@ -120,7 +153,7 @@ def main():
                          "search_code": {"pattern": "Widget"}}.get(args.tool, {})
             if project and args.tool != "list_projects":
                 arguments = dict(arguments, project=project)
-            reply = rpc(proc, {"jsonrpc": "2.0", "id": i, "method": "tools/call",
+            reply = call({"jsonrpc": "2.0", "id": i, "method": "tools/call",
                                "params": {"name": args.tool, "arguments": arguments}},
                         f"request {i}")
             served += 1
@@ -128,15 +161,24 @@ def main():
                 if failures == 0:
                     print(f"first failure (request {i}): {json.dumps(reply)[:600]}", file=sys.stderr, flush=True)
                 failures += 1
+    except TimeoutError as error:
+        proc.kill()
+        print(error, file=sys.stderr)
+        return 1
     finally:
-        try:
-            proc.stdin.close()
-        except Exception:
-            pass
+        requests.put(None)
+        if worker.ident is not None:
+            worker.join(timeout=1)
+        if not worker.is_alive():
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
         try:
             proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
             proc.kill()
+            proc.wait(timeout=5)
 
     print(f"served={served} failed={failures}")
     return 0 if served == args.requests and failures == 0 else 1
