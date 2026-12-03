@@ -53,6 +53,8 @@ const (
 	responseHeaderTimeout = 30 * time.Second
 	candidateVerifyBound  = 5 * time.Minute
 	maxArchiveMembers     = 64
+	// Keep the checksum manifest bound in sync with the npm and PyPI wrappers.
+	maxChecksumBytes = 64 * 1024
 
 	runtimeSetLockName               = ".codebase-memory-mcp-runtime.lock"
 	runtimeSetLockWait               = 45 * time.Second
@@ -616,9 +618,12 @@ func fetchChecksums(url string, loopback bool) (map[string]string, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxChecksumBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(body) > maxChecksumBytes {
+		return nil, fmt.Errorf("checksums.txt exceeds %d bytes", maxChecksumBytes)
 	}
 	result := make(map[string]string)
 	for _, line := range strings.Split(string(body), "\n") {

@@ -1183,6 +1183,23 @@ class DownloadBaseTests(unittest.TestCase):
             self.assertIn("refusing redirect from loopback download", str(raised.exception))
             self.assertFalse(os.path.exists(redirected))
 
+    def test_checksum_download_enforces_manifest_size(self):
+        archive_name = "archive.tar.gz"
+        contents = b"fixture archive"
+        digest = hashlib.sha256(contents).hexdigest()
+        checksum = f"{digest}  {archive_name}\n".encode()
+        manifest = checksum + b" " * (_cli._MAX_CHECKSUM_BYTES - len(checksum))
+        routes = {
+            "/exact/checksums.txt": manifest,
+            "/over/checksums.txt": manifest + b" ",
+        }
+        with tempfile.TemporaryDirectory() as root, _loopback_server(routes) as origin:
+            archive = Path(root) / archive_name
+            archive.write_bytes(contents)
+            _cli._verify_checksum(str(archive), archive_name, f"{origin}/exact", True)
+            with self.assertRaisesRegex(SystemExit, "download exceeds 65536 bytes"):
+                _cli._verify_checksum(str(archive), archive_name, f"{origin}/over", True)
+
     def test_download_fetches_archive_and_checksums_from_the_override(self):
         os_name = _cli._os_name()
         arch = _cli._arch()

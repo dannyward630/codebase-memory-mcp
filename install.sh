@@ -195,10 +195,12 @@ download_file "$URL" "$DLDIR/$ARCHIVE" true
 # Checksum verification is mandatory. Activation must never stop running CBM
 # sessions for a candidate whose published digest was not positively verified.
 CHECKSUM_URL="${CBM_DOWNLOAD_URL}/checksums.txt"
-download_file "$CHECKSUM_URL" "$DLDIR/checksums.txt" false || {
-    echo "error: could not download checksums.txt" >&2
-    exit 1
-}
+CHECKSUM_MAX_BYTES=1048576
+CHECKSUM_DOWNLOAD_FAILED=false
+# Read one extra byte to detect overflow, even without a Content-Length header.
+# pipefail still catches incomplete downloads that stay within the limit.
+download_file "$CHECKSUM_URL" - false | head -c "$((CHECKSUM_MAX_BYTES + 1))" > "$DLDIR/checksums.txt" ||
+    CHECKSUM_DOWNLOAD_FAILED=true
 CHECKSUM_BYTES=$(wc -c < "$DLDIR/checksums.txt" | tr -d '[:space:]')
 case "$CHECKSUM_BYTES" in
     ''|*[!0-9]*)
@@ -206,8 +208,12 @@ case "$CHECKSUM_BYTES" in
         exit 1
         ;;
 esac
-if [ "$CHECKSUM_BYTES" -gt 1048576 ]; then
+if [ "$CHECKSUM_BYTES" -gt "$CHECKSUM_MAX_BYTES" ]; then
     echo "error: checksums.txt exceeds the 1 MiB safety limit" >&2
+    exit 1
+fi
+if [ "$CHECKSUM_DOWNLOAD_FAILED" = true ]; then
+    echo "error: could not download checksums.txt" >&2
     exit 1
 fi
 awk -v archive="$ARCHIVE" \
