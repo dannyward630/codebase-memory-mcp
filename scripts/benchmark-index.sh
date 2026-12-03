@@ -15,7 +15,8 @@ mkdir -p "$OUT"
 # results directory, and a stale one would point the graph session at a root
 # step 8 has already removed. It goes before any setup step that can fail, so
 # a run that never reaches the index cannot leave an earlier one behind.
-rm -f -- "$OUT/runtime-root.txt"
+HANDOFF="$OUT/runtime-root.json"
+rm -f -- "$HANDOFF" "$OUT/runtime-root.txt"
 
 # The index must run against a daemon rendezvous and cache this run owns: only
 # CBM_RUNTIME_DIR moves the rendezvous, and without a private cache the
@@ -29,29 +30,38 @@ cbm_test_runtime_init
 # A run-private root would be gone before that session starts, so the caller
 # may ask for it to be kept: after a SUCCESSFUL run the harness stops its
 # daemon, leaves the root in place, records the paths that reach it in
-# <results>/<lang>/runtime-root.txt (sourceable), and ownership of the root —
+# <results>/<lang>/runtime-root.json, and ownership of the root —
 # including its removal — passes to the caller. A failed run cleans up
 # regardless: there is no index worth keeping, and nothing must leak. Never on
 # by default, or an unattended run accumulates one root per language.
 bench_write_handoff() {
-  printf 'CBM_BENCH_RUNTIME_ROOT=%q\nCBM_RUNTIME_DIR=%q\nCBM_CACHE_DIR=%q\n' \
+  printf '%s\0' \
     "$CBM_TEST_RUNTIME_ROOT" "$CBM_RUNTIME_DIR" "$CBM_CACHE_DIR" |
     python3 -c '
+import json
 import os
 import sys
 import tempfile
 
 target = sys.argv[1]
-contents = sys.stdin.buffer.read()
+root, runtime, cache, end = sys.stdin.buffer.read().split(b"\0")
+if end or not all((root, runtime, cache)):
+    sys.exit("incomplete benchmark runtime paths")
+contents = {
+    "CBM_BENCH_RUNTIME_ROOT": os.fsdecode(root),
+    "CBM_RUNTIME_DIR": os.fsdecode(runtime),
+    "CBM_CACHE_DIR": os.fsdecode(cache),
+}
 fd, staged = tempfile.mkstemp(prefix=".runtime-root.", dir=os.path.dirname(target))
 try:
-    with os.fdopen(fd, "wb") as handoff:
-        handoff.write(contents)
+    with os.fdopen(fd, "w", encoding="utf-8") as handoff:
+        json.dump(contents, handoff, indent=2)
+        handoff.write("\n")
     os.replace(staged, target)
 except BaseException:
     os.unlink(staged)
     raise
-' "$OUT/runtime-root.txt"
+' "$HANDOFF"
 }
 
 # The handoff promises a stopped daemon. If the stop fails, leave the root
@@ -66,11 +76,11 @@ bench_finish() {
       exit 1
     fi
     if ! bench_write_handoff; then
-      echo "  $LANG: could not publish the private runtime handoff at $OUT/runtime-root.txt" >&2
+      echo "  $LANG: could not publish the private runtime handoff at $HANDOFF" >&2
       cbm_test_runtime_cleanup "$BINARY"
       exit 1
     fi
-    echo "  $LANG: runtime kept at $CBM_TEST_RUNTIME_ROOT; paths in $OUT/runtime-root.txt" >&2
+    echo "  $LANG: runtime kept at $CBM_TEST_RUNTIME_ROOT; paths in $HANDOFF" >&2
     return 0
   fi
   cbm_test_runtime_cleanup "$BINARY"
