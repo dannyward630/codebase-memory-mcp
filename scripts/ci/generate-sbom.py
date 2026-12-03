@@ -8,9 +8,10 @@ workflow run-blocks.
 
 Usage: scripts/ci/generate-sbom.py <version>   (e.g. v0.9.1)
 
-SQLite's version comes from the vendored amalgamation. Monaco and its
-embedded DOMPurify version come from the Graph UI lockfile. Keep the remaining
-versionInfo entries in sync with the vendored trees. The authoritative
+SQLite's version comes from the vendored amalgamation. The Graph UI lockfile
+provides the Monaco and embedded DOMPurify versions and DOMPurify's declared
+license. Keep the remaining versionInfo entries in sync with the vendored
+trees. The authoritative
 per-grammar license list is internal/cbm/vendored/grammars/MANIFEST.md.
 """
 from __future__ import annotations
@@ -51,10 +52,23 @@ if sqlite_version != sqlite_header_version:
 
 lockfile = Path("graph-ui/package-lock.json")
 try:
-    monaco = json.loads(lockfile.read_text(encoding="utf-8"))["packages"]["node_modules/monaco-editor"]
+    packages = json.loads(lockfile.read_text(encoding="utf-8"))["packages"]
+    monaco_path = "node_modules/monaco-editor"
+    monaco = packages[monaco_path]
     monaco_version = monaco["version"]
-    # Monaco bundles its own DOMPurify module. A hoisted npm version can differ.
+    # Monaco bundles DOMPurify. Resolve the nested entry before the hoisted one.
     dompurify_version = monaco["dependencies"]["dompurify"]
+    dompurify = packages.get(f"{monaco_path}/node_modules/dompurify")
+    if dompurify is None:
+        dompurify = packages["node_modules/dompurify"]
+    if dompurify["version"] != dompurify_version:
+        raise ValueError(
+            f"Monaco requires DOMPurify {dompurify_version}, "
+            f"but the lock resolves {dompurify['version']}"
+        )
+    dompurify_license = dompurify["license"]
+    if not isinstance(dompurify_license, str) or not dompurify_license.strip():
+        raise ValueError("Missing DOMPurify license declaration")
 except (OSError, UnicodeError, ValueError, KeyError, TypeError) as error:
     sys.exit(f"Cannot read embedded editor versions from {lockfile}: {error}")
 
@@ -90,7 +104,7 @@ sbom = {
             "SPDXID": "SPDXRef-Package-dompurify",
             "name": "dompurify",
             "versionInfo": dompurify_version,
-            "licenseDeclared": "MPL-2.0 OR Apache-2.0",
+            "licenseDeclared": dompurify_license,
             "downloadLocation": f"https://registry.npmjs.org/dompurify/-/dompurify-{dompurify_version}.tgz",
             "filesAnalyzed": False,
             "comment": "Version embedded by Monaco Editor.",
