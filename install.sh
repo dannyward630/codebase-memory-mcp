@@ -26,16 +26,24 @@ CBM_DOWNLOAD_URL="${CBM_DOWNLOAD_URL:-https://github.com/${REPO}/releases/latest
 # Security: every remote hop must remain HTTPS. Plain HTTP is accepted only
 # for an exact loopback authority used by local smoke tests, with redirects
 # disabled so a local fixture cannot bounce the installer to the network.
+is_https_download_url() {
+    [[ "$1" == https://* ]] || return 1
+    local authority="${1#https://}"
+    authority="${authority%%[/?#]*}"
+    [[ -n "$authority" && "$authority" != *@* && "$authority" != *\\* &&
+        "$authority" != *[[:space:][:cntrl:]]* ]]
+}
+
 is_loopback_http_url() {
     [[ "$1" =~ ^http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?([/?\#].*)?$ ]]
 }
 
-if [[ "$CBM_DOWNLOAD_URL" == https://* ]]; then
+if is_https_download_url "$CBM_DOWNLOAD_URL"; then
     CBM_DOWNLOAD_LOOPBACK=false
 elif is_loopback_http_url "$CBM_DOWNLOAD_URL"; then
     CBM_DOWNLOAD_LOOPBACK=true
 else
-    echo "error: refusing non-HTTPS download URL: $CBM_DOWNLOAD_URL" >&2
+    echo "error: download URL requires HTTPS without credentials or an exact HTTP loopback address" >&2
     exit 1
 fi
 
@@ -52,7 +60,7 @@ download_file() {
             return 1
         }
         if command -v curl &>/dev/null; then
-            curl_args+=(-fS --noproxy '*' --proto '=http')
+            curl_args+=(-fSL --max-redirs 0 --noproxy '*' --proto '=http')
             [ "$progress" = true ] && curl_args+=(--progress-bar) || curl_args+=(-s)
             curl "${curl_args[@]}" -o "$destination" "$url"
         elif command -v wget &>/dev/null; then
@@ -66,8 +74,8 @@ download_file() {
         return
     fi
 
-    [[ "$url" == https://* ]] || {
-        echo "error: HTTPS download downgraded: $url" >&2
+    is_https_download_url "$url" || {
+        echo "error: download URL requires HTTPS without credentials" >&2
         return 1
     }
     if command -v curl &>/dev/null; then

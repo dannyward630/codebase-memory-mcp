@@ -125,6 +125,14 @@ fi
 # Same transport rule as install.sh: HTTPS everywhere; plain HTTP only for an
 # exact loopback authority (the local test fixture), with redirects disabled
 # there so a fixture cannot bounce the fetch to the network.
+is_https_download_url() {
+    [[ "$1" == https://* ]] || return 1
+    local authority="${1#https://}"
+    authority="${authority%%[/?#]*}"
+    [[ -n "$authority" && "$authority" != *@* && "$authority" != *\\* &&
+        "$authority" != *[[:space:][:cntrl:]]* ]]
+}
+
 is_loopback_http_url() {
     [[ "$1" =~ ^http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?([/?\#].*)?$ ]]
 }
@@ -133,11 +141,14 @@ fetch_installer() {
     local url="$1" destination="$2" tool="$3"
     if is_loopback_http_url "$url"; then
         if [ "$tool" = "curl" ]; then
-            curl -fsS --noproxy '*' --proto '=http' -o "$destination" "$url"
+            local status
+            status=$(curl -fsS --noproxy '*' --proto '=http' -w '%{http_code}' -o "$destination" "$url") ||
+                return 1
+            [[ "$status" == 200 ]]
         else
             wget -q --no-proxy --max-redirect=0 -O "$destination" "$url"
         fi
-    elif [[ "$url" == https://* ]]; then
+    elif is_https_download_url "$url"; then
         if [ "$tool" = "curl" ]; then
             curl -fsSL --max-redirs 5 --proto '=https' --proto-redir '=https' \
                 -o "$destination" "$url"
@@ -145,7 +156,7 @@ fetch_installer() {
             wget -q --https-only --max-redirect=5 -O "$destination" "$url"
         fi
     else
-        die "Refusing non-HTTPS installer URL: $url"
+        die "Installer URL requires HTTPS without credentials or an exact HTTP loopback address"
     fi
 }
 
