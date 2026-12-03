@@ -351,6 +351,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Fetch same-run release checksums
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-checksums
+          path: ${{ runner.temp }}/verified-release-checksums
+
       - name: Download and extract release binaries
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -359,7 +365,18 @@ jobs:
           ARCHIVE_DIR="$RUNNER_TEMP/release-archives"
           mkdir -p "$ARCHIVE_DIR" binaries
           gh release download "$VERSION" --dir "$ARCHIVE_DIR" --repo "$GITHUB_REPOSITORY" --pattern '*.tar.gz' --pattern '*.zip' --pattern '*.mcpb'
-          gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --pattern 'release-selection.tsv' --output "$RUNNER_TEMP/release-selection.tsv"
+          gh release download "$VERSION" --dir "$RUNNER_TEMP" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'checksums.txt' --pattern 'release-selection.tsv' \
+            --pattern 'release-candidates.tsv' --pattern 'virustotal-candidate-results.tsv'
+          TRUSTED_CHECKSUMS="$RUNNER_TEMP/verified-release-checksums/checksums.txt"
+          if ! cmp -s "$TRUSTED_CHECKSUMS" "$RUNNER_TEMP/checksums.txt"; then
+            echo "::error::Draft checksum manifest differs from the same-run artifact"
+            exit 1
+          fi
+          bash scripts/ci/verify-release-checksums.sh "$TRUSTED_CHECKSUMS" \
+            "$ARCHIVE_DIR"/*.tar.gz "$ARCHIVE_DIR"/*.zip "$ARCHIVE_DIR"/*.mcpb \
+            "$RUNNER_TEMP/release-selection.tsv" "$RUNNER_TEMP/release-candidates.tsv" \
+            "$RUNNER_TEMP/virustotal-candidate-results.tsv"
           python3 scripts/ci/verify-release-selection.py \
             --selection "$RUNNER_TEMP/release-selection.tsv" \
             --require-policy virustotal-v2 \
@@ -371,14 +388,6 @@ jobs:
             --expect-archives=14 \
             --expect-binaries=14 \
             --expect-runtime-files=42
-
-      - name: Download the existing candidate VirusTotal evidence
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --pattern 'release-candidates.tsv' --output "$RUNNER_TEMP/release-candidates.tsv"
-          gh release download "$VERSION" --repo "$GITHUB_REPOSITORY" --pattern 'virustotal-candidate-results.tsv' --output "$RUNNER_TEMP/virustotal-candidate-results.tsv"
 
       - name: Security audits on all unique extracted release objects
         run: |

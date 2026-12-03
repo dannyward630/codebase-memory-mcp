@@ -351,6 +351,16 @@ for token in ("release-candidates.tsv", "virustotal-candidate-results.tsv",
         failures.append(
             f"release verify: existing candidate evidence is not reused: {token}")
 
+draft_checks = (
+    "name: release-checksums",
+    'cmp -s "$TRUSTED_CHECKSUMS" "$RUNNER_TEMP/checksums.txt"',
+    "scripts/ci/verify-release-checksums.sh",
+    "scripts/ci/extract-release-archives.sh",
+)
+positions = [verify_body.find(token) for token in draft_checks]
+if -1 in positions or positions != sorted(positions):
+    failures.append("release verify: check the draft manifest and assets against the same-run checksums before extraction")
+
 if failures:
     for f in failures:
         print("FAIL: " + f, file=sys.stderr)
@@ -359,3 +369,34 @@ if failures:
     sys.exit(1)
 print("PASS: optional phases cannot silently disable the phases after them")
 PY
+
+scratch=$(mktemp -d)
+trap 'rm -f "$scratch/bundle.zip" "$scratch/release-selection.tsv" "$scratch/checksums.txt" "$scratch/result"; rmdir "$scratch"' EXIT
+verifier="$ROOT/scripts/ci/verify-release-checksums.sh"
+(
+    cd "$scratch"
+    printf 'reference archive bytes\n' > bundle.zip
+    printf 'reference selection\n' > release-selection.tsv
+    sha256sum bundle.zip release-selection.tsv > checksums.txt
+    bash "$verifier" checksums.txt bundle.zip release-selection.tsv
+
+    printf 'different selection\n' > release-selection.tsv
+    if bash "$verifier" checksums.txt bundle.zip release-selection.tsv > result 2>&1 ||
+        ! grep -Fq 'SHA-256 mismatch for release-selection.tsv' result; then
+        echo "FAIL: draft checksum gate did not reject different evidence" >&2
+        exit 1
+    fi
+    sha256sum bundle.zip > checksums.txt
+    if bash "$verifier" checksums.txt bundle.zip release-selection.tsv > result 2>&1 ||
+        ! grep -Fq 'expected exactly one SHA-256 entry for release-selection.tsv' result; then
+        echo "FAIL: draft checksum gate accepted an asset missing from the manifest" >&2
+        exit 1
+    fi
+    sha256sum bundle.zip >> checksums.txt
+    if bash "$verifier" checksums.txt bundle.zip > result 2>&1 ||
+        ! grep -Fq 'expected exactly one SHA-256 entry for bundle.zip' result; then
+        echo "FAIL: draft checksum gate accepted duplicate checksum entries" >&2
+        exit 1
+    fi
+)
+echo "PASS: draft checksum validation rejects changed, unlisted, and duplicate assets"
