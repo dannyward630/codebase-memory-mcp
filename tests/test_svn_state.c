@@ -14,6 +14,7 @@
 #include "test_framework.h"
 #include "test_helpers.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -338,6 +339,43 @@ TEST(walk_skips_discovery_excluded_candidate_directory) {
 }
 
 #ifndef _WIN32
+static int directory_read_calls;
+
+static int fail_fourth_directory_read(void) {
+    directory_read_calls++;
+    return directory_read_calls == 4 ? EIO : 0;
+}
+
+TEST(walk_keeps_observation_when_directory_read_fails) {
+    wc_fixture_t fixture;
+    ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_read_error"));
+    ASSERT_TRUE(wc_mkdir(&fixture, "ordinary"));
+    ASSERT_TRUE(wc_write(&fixture, "ordinary/first.c", "int first;\n"));
+    ASSERT_TRUE(wc_write(&fixture, "ordinary/second.c", "int second;\n"));
+    char directory[2048];
+    wc_path(&fixture, "ordinary", directory, sizeof(directory));
+    svn_entry_t entries[] = {{directory, "unversioned"}};
+    cbm_svn_observation_t observation = {0};
+    ASSERT_EQ(parse_entries(fixture.root, fixture.xml, entries, 1, &observation), CBM_SVN_PROBE_OK);
+    ASSERT_EQ(observation.candidate_count, 2);
+    cbm_svn_observation_t previous = observation;
+
+    directory_read_calls = 0;
+    cbm_svn_test_set_before_directory_read_hook(fail_fourth_directory_read);
+    cbm_svn_probe_result_t result =
+        parse_entries(fixture.root, fixture.xml, entries, 1, &observation);
+    cbm_svn_test_set_before_directory_read_hook(NULL);
+    th_cleanup(fixture.base);
+
+    ASSERT_EQ(directory_read_calls, 4);
+    ASSERT_EQ(result, CBM_SVN_PROBE_UNCERTAIN);
+    ASSERT_EQ(observation.candidate_count, previous.candidate_count);
+    ASSERT_EQ(observation.bytes_hashed, previous.bytes_hashed);
+    ASSERT_TRUE(observation.semantic_signature == previous.semantic_signature);
+    ASSERT_TRUE(observation.content_signature == previous.content_signature);
+    PASS();
+}
+
 /* Symlinks are skipped and counted wherever they appear -- inside an
  * unversioned tree, as a reported entry, and as an ancestor of one -- and
  * nothing they point at is read. */
@@ -840,6 +878,7 @@ SUITE(svn_state) {
     RUN_TEST(walk_reads_all_batches_in_a_wide_directory);
     RUN_TEST(walk_skips_discovery_excluded_candidate_directory);
 #ifndef _WIN32
+    RUN_TEST(walk_keeps_observation_when_directory_read_fails);
     RUN_TEST(walk_skips_and_counts_symlinks_without_following);
     RUN_TEST(walk_skips_and_counts_fifos_without_blocking);
     RUN_TEST(walk_skips_and_counts_unreadable_files);
