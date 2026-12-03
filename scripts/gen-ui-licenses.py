@@ -7,7 +7,7 @@ Walks the PRODUCTION dependency tree (npm ls --omit=dev) — the packages
 whose code is compiled into the UI bundle — and prints, for each unique
 package, its declared license and the verbatim license file text found in
 node_modules. Build-time tooling (vite, tailwind, lightningcss, ...) is
-excluded unless shipped. Monaco and its embedded DOMPurify are included
+excluded unless shipped. Monaco and its embedded npm packages are included
 explicitly because the editor is classified as a development dependency.
 
 Called by gen-third-party-notices.sh when node_modules is present (the
@@ -72,29 +72,29 @@ def bundled_editor_notices(ui_dir):
 
     editor = root / "node_modules/monaco-editor"
     editor_version = monaco["version"]
-    sanitizer_version = monaco["dependencies"]["dompurify"]
     installed = json.loads((editor / "package.json").read_text(encoding="utf-8"))
     if installed["version"] != editor_version:
         raise ValueError(f"Installed Monaco version differs from the lockfile ({editor_version})")
 
-    for sanitizer in (editor / "node_modules/dompurify", root / "node_modules/dompurify"):
-        manifest = sanitizer / "package.json"
-        if manifest.is_file():
-            metadata = json.loads(manifest.read_text(encoding="utf-8"))
-            if metadata["version"] == sanitizer_version:
-                break
-    else:
-        raise ValueError(f"Missing license package for bundled DOMPurify {sanitizer_version}")
-
-    return [
+    notices = [
         ("monaco-editor", editor_version, installed["license"], [
             (editor / "LICENSE").read_text(encoding="utf-8").strip(),
             (editor / "ThirdPartyNotices.txt").read_text(encoding="utf-8").strip(),
         ]),
-        ("dompurify", sanitizer_version, metadata["license"], [
-            (sanitizer / "LICENSE").read_text(encoding="utf-8").strip(),
-        ]),
     ]
+    for name in ("dompurify", "marked", "@vscode/diff"):
+        version = monaco["dependencies"][name]
+        package = editor / "node_modules" / name
+        if not (package / "package.json").is_file():
+            package = root / "node_modules" / name
+        metadata = json.loads((package / "package.json").read_text(encoding="utf-8"))
+        if metadata["version"] != version:
+            raise ValueError(f"Installed {name} version differs from the bundled version ({version})")
+        text = license_text(package)
+        if not text:
+            raise ValueError(f"Missing license text for bundled {name} {version}")
+        notices.append((name, version, metadata["license"], [text]))
+    return notices
 
 
 def main():
