@@ -101,4 +101,57 @@ done < "$ENV_LOG"
 
 [[ ! -e "$private_root" ]] || fail "memlab left its private root behind: $private_root"
 
+# Drive only simple child processes to check request and shutdown behavior.
+python3 - "$ROOT/scripts/memlab-drive.py" <<'PY'
+import contextlib
+import io
+import runpy
+import subprocess
+import sys
+from unittest.mock import patch
+
+main = runpy.run_path(sys.argv[1])["main"]
+popen = subprocess.Popen
+replying = '''
+import json
+import sys
+for line in sys.stdin:
+    request = json.loads(line)
+    print(json.dumps({"id": request["id"], "result": {}}), flush=True)
+'''
+waiting = "import sys, time; sys.stdin.readline(); time.sleep(30)"
+
+
+def exercise(source, timeout):
+    processes = []
+
+    def launch(_, **kwargs):
+        process = popen([sys.executable, "-u", "-c", source], **kwargs)
+        processes.append(process)
+        return process
+
+    output = io.StringIO()
+    errors = io.StringIO()
+    try:
+        with patch.object(subprocess, "Popen", launch), \
+             patch.object(sys, "argv", ["memlab-drive.py", "fixture", ".", "2", "--skip-index"]), \
+             patch.dict(main.__globals__, {"REQUEST_TIMEOUT_SECONDS": timeout, "has_private_runtime": lambda: True}), \
+             contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            status = main()
+        assert len(processes) == 1 and processes[0].returncode is not None
+        return status, output.getvalue(), errors.getvalue()
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+
+
+status, output, errors = exercise(replying, 10)
+assert status == 0 and "served=2 failed=0" in output, (status, output, errors)
+status, output, errors = exercise(waiting, 0.1)
+assert status == 1 and "timed out waiting for initialize" in errors, (status, output, errors)
+print("PASS: profiling requests are bounded and the child is reaped")
+PY
+
 echo "PASS: memlab harness isolates its daemon runtime and cache from the caller"
