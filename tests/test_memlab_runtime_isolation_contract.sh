@@ -43,10 +43,14 @@ mkdir -p "$SHIM_DIR"
 cat > "$SHIM_DIR/python3" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\t%s\n' "${CBM_CACHE_DIR-}" "${CBM_RUNTIME_DIR-}" >> "$CBM_MEMLAB_ENV_PROBE"
+printf '%s\n' "$2" > "$CBM_MEMLAB_ENV_PROBE.binary"
 echo "served=0 failed=0"
-exit 1
+exit 7
 EOF
 DUMMY_BINARY="$WORKDIR/dummy-binary"
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) DUMMY_BINARY+=".exe" ;;
+esac
 printf '#!/usr/bin/env bash\nexit 0\n' > "$DUMMY_BINARY"
 chmod +x "$SHIM_DIR/python3" "$DUMMY_BINARY"
 
@@ -69,14 +73,16 @@ grep -q 'run this driver through scripts/memlab.sh' "$WORKDIR/direct.out" ||
 
 # memlab writes its profile and log into $PWD, hence the cwd change. It is
 # tracked without an executable bit, so run it through bash.
+memlab_rc=0
 (
     cd "$WORKDIR/cwd"
     PATH="$SHIM_DIR:$PATH" \
     CBM_CACHE_DIR="$CALLER_CACHE" \
     CBM_RUNTIME_DIR="$CALLER_RUNTIME" \
     CBM_MEMLAB_ENV_PROBE="$ENV_LOG" \
-        bash "$ROOT/scripts/memlab.sh" "$DUMMY_BINARY" 1 probe > "$WORKDIR/memlab.out" 2>&1 || true
-)
+        bash "$ROOT/scripts/memlab.sh" "$DUMMY_BINARY" 1 probe > "$WORKDIR/memlab.out" 2>&1
+) || memlab_rc=$?
+[[ "$memlab_rc" -eq 7 ]] || fail "memlab did not propagate the driver's exit status"
 
 [[ -s "$ENV_LOG" ]] || fail "memlab did not reach its driver"
 
@@ -99,6 +105,13 @@ while IFS=$'\t' read -r child_cache_raw child_runtime_raw; do
     private_root="${child_runtime%/*}"
 done < "$ENV_LOG"
 
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+        binary_path=$(normalize_path "$(cat "$ENV_LOG.binary")")
+        [[ "$binary_path" == "$private_root/memlab/codebase-memory-mcp.exe" ]] ||
+            fail "Windows memlab used a binary outside the protected runtime root"
+        ;;
+esac
 [[ ! -e "$private_root" ]] || fail "memlab left its private root behind: $private_root"
 
 # Drive only simple child processes to check request and shutdown behavior.
