@@ -349,6 +349,17 @@ positions = [verify_body.find(token) for token in draft_checks]
 if -1 in positions or positions != sorted(positions):
     failures.append("release verify: check the draft manifest and assets against the same-run checksums before extraction")
 
+final_body = blocks.get("publish-final", "")
+final_checks = (
+    "name: release-checksums",
+    "scripts/ci/publish-legacy-aliases.sh",
+    "scripts/ci/verify-release-asset-digests.py",
+    "gh release edit",
+)
+positions = [final_body.find(token) for token in final_checks]
+if -1 in positions or positions != sorted(positions):
+    failures.append("publish-final: verify the uploaded assets after aliasing and before publishing")
+
 if failures:
     for f in failures:
         print("FAIL: " + f, file=sys.stderr)
@@ -388,3 +399,31 @@ verifier="$ROOT/scripts/ci/verify-release-checksums.sh"
     fi
 )
 echo "PASS: draft checksum validation rejects changed, unlisted, and duplicate assets"
+
+python3 - "$ROOT/scripts/ci/verify-release-asset-digests.py" "$scratch/checksums.txt" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+script, manifest = map(Path, sys.argv[1:])
+digest = hashlib.sha256(b"fixture container").hexdigest()
+manifest.write_text(f"{digest}  cbm.zip\n{digest}  cbm-ui.zip\n", encoding="ascii")
+alias = {"name": "cbm-ui.zip", "state": "uploaded", "digest": f"sha256:{digest}"}
+archive = {**alias, "name": "cbm.zip"}
+checksums = {**alias, "name": "checksums.txt",
+             "digest": "sha256:" + hashlib.sha256(manifest.read_bytes()).hexdigest()}
+
+for pages, expected_status, diagnostic in (
+    ([[archive], [alias, checksums]], 0, "Verified GitHub digests for 3 release assets"),
+    ([[archive, checksums]], 1, "missing or incomplete release asset: cbm-ui.zip"),
+    ([[archive, {**alias, "state": "starter"}, checksums]], 1, "missing or incomplete release asset: cbm-ui.zip"),
+    ([[archive, {**alias, "digest": None}, checksums]], 1, "release asset digest mismatch: cbm-ui.zip"),
+    ([[archive, alias, {**checksums, "digest": archive["digest"]}]], 1, "release asset digest mismatch: checksums.txt"),
+):
+    result = subprocess.run([sys.executable, script, manifest], input=json.dumps(pages),
+                            text=True, capture_output=True)
+    assert result.returncode == expected_status and diagnostic in result.stdout + result.stderr, result
+print("PASS: final asset verification checks every page, legacy aliases, and checksums.txt")
+PY
