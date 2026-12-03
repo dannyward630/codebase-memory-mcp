@@ -137,28 +137,37 @@ is_loopback_http_url() {
     [[ "$1" =~ ^http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?([/?\#].*)?$ ]]
 }
 
-fetch_installer() {
+fetch_installer() (
     local url="$1" destination="$2" tool="$3"
+    local file_limit
+    # Bash reports this limit in 1 KiB blocks, or 512 bytes in POSIX mode.
+    file_limit=$(ulimit -S -f) || return 1
+    if [[ "$file_limit" == unlimited || "$file_limit" -gt 1024 ]]; then
+        ulimit -S -f 1024 || return 1
+    fi
+    trap '' XFSZ
+    local curl_limits=(--connect-timeout 30 --max-time 120 --retry 0)
+    local wget_limits=(--timeout=30 --tries=1)
     if is_loopback_http_url "$url"; then
         if [ "$tool" = "curl" ]; then
             local status
-            status=$(curl -fsS --noproxy '*' --proto '=http' -w '%{http_code}' -o "$destination" "$url") ||
+            status=$(curl "${curl_limits[@]}" -fsS --noproxy '*' --proto '=http' -w '%{http_code}' -o "$destination" "$url") ||
                 return 1
             [[ "$status" == 200 ]]
         else
-            wget -q --no-proxy --max-redirect=0 -O "$destination" "$url"
+            wget "${wget_limits[@]}" -q --no-proxy --max-redirect=0 -O "$destination" "$url"
         fi
     elif is_https_download_url "$url"; then
         if [ "$tool" = "curl" ]; then
-            curl -fsSL --max-redirs 5 --proto '=https' --proto-redir '=https' \
+            curl "${curl_limits[@]}" -fsSL --max-redirs 5 --proto '=https' --proto-redir '=https' \
                 -o "$destination" "$url"
         else
-            wget -q --https-only --max-redirect=5 -O "$destination" "$url"
+            wget "${wget_limits[@]}" -q --https-only --max-redirect=5 -O "$destination" "$url"
         fi
     else
         die "Installer URL requires HTTPS without credentials or an exact HTTP loopback address"
     fi
-}
+)
 
 install_release() {
     local tool="$1"
