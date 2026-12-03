@@ -338,12 +338,16 @@ TEST(walk_skips_discovery_excluded_candidate_directory) {
     PASS();
 }
 
-#ifndef _WIN32
 static int directory_read_calls;
+#ifdef _WIN32
+enum { DIRECTORY_READ_FAILURE_CALL = 2 }; /* A batch contains both files. */
+#else
+enum { DIRECTORY_READ_FAILURE_CALL = 4 }; /* One entry per read, including dot entries. */
+#endif
 
-static int fail_fourth_directory_read(void) {
+static int fail_after_directory_read(void) {
     directory_read_calls++;
-    return directory_read_calls == 4 ? EIO : 0;
+    return directory_read_calls == DIRECTORY_READ_FAILURE_CALL ? EIO : 0;
 }
 
 TEST(walk_keeps_observation_when_directory_read_fails) {
@@ -361,13 +365,13 @@ TEST(walk_keeps_observation_when_directory_read_fails) {
     cbm_svn_observation_t previous = observation;
 
     directory_read_calls = 0;
-    cbm_svn_test_set_before_directory_read_hook(fail_fourth_directory_read);
+    cbm_svn_test_set_before_directory_read_hook(fail_after_directory_read);
     cbm_svn_probe_result_t result =
         parse_entries(fixture.root, fixture.xml, entries, 1, &observation);
     cbm_svn_test_set_before_directory_read_hook(NULL);
     th_cleanup(fixture.base);
 
-    ASSERT_EQ(directory_read_calls, 4);
+    ASSERT_EQ(directory_read_calls, DIRECTORY_READ_FAILURE_CALL);
     ASSERT_EQ(result, CBM_SVN_PROBE_UNCERTAIN);
     ASSERT_EQ(observation.candidate_count, previous.candidate_count);
     ASSERT_EQ(observation.bytes_hashed, previous.bytes_hashed);
@@ -376,6 +380,7 @@ TEST(walk_keeps_observation_when_directory_read_fails) {
     PASS();
 }
 
+#ifndef _WIN32
 /* Symlinks are skipped and counted wherever they appear -- inside an
  * unversioned tree, as a reported entry, and as an ancestor of one -- and
  * nothing they point at is read. */
@@ -877,8 +882,8 @@ SUITE(svn_state) {
     RUN_TEST(parse_rejects_entries_outside_the_root);
     RUN_TEST(walk_reads_all_batches_in_a_wide_directory);
     RUN_TEST(walk_skips_discovery_excluded_candidate_directory);
-#ifndef _WIN32
     RUN_TEST(walk_keeps_observation_when_directory_read_fails);
+#ifndef _WIN32
     RUN_TEST(walk_skips_and_counts_symlinks_without_following);
     RUN_TEST(walk_skips_and_counts_fifos_without_blocking);
     RUN_TEST(walk_skips_and_counts_unreadable_files);

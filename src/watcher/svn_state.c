@@ -99,9 +99,7 @@ typedef struct {
 
 #ifdef CBM_SVN_STATE_ENABLE_TEST_API
 static void (*g_after_measure_hook)(const char *relative_path);
-#ifndef _WIN32
 static int (*g_before_directory_read_hook)(void);
-#endif
 #endif
 
 static uint64_t hash_fold(uint64_t hash, const void *data, size_t length) {
@@ -1120,8 +1118,17 @@ static int walk_directory(svn_walk_t *walk, svn_work_stack_t *stack, const char 
     }
     FILE_INFO_BY_HANDLE_CLASS info = FileIdBothDirectoryRestartInfo;
     while (result == 0) {
-        if (!GetFileInformationByHandleEx(directory.handle, info, walk->directory_batch,
-                                          SVN_DIRECTORY_BATCH)) {
+        BOOL read_ok = FALSE;
+#ifdef CBM_SVN_STATE_ENABLE_TEST_API
+        if (g_before_directory_read_hook && g_before_directory_read_hook()) {
+            SetLastError(ERROR_READ_FAULT);
+        } else
+#endif
+        {
+            read_ok = GetFileInformationByHandleEx(directory.handle, info, walk->directory_batch,
+                                                    SVN_DIRECTORY_BATCH);
+        }
+        if (!read_ok) {
             result = GetLastError() == ERROR_NO_MORE_FILES ? 0 : -1;
             break;
         }
@@ -1426,11 +1433,9 @@ void cbm_svn_test_set_after_measure_hook(void (*hook)(const char *relative_path)
     g_after_measure_hook = hook;
 }
 
-#ifndef _WIN32
 void cbm_svn_test_set_before_directory_read_hook(int (*hook)(void)) {
     g_before_directory_read_hook = hook;
 }
-#endif
 #endif
 
 bool cbm_svn_format_path_arg(const cbm_svn_client_t *client, const char *path, char *out,
