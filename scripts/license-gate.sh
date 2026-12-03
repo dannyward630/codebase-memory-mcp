@@ -114,7 +114,7 @@ echo "=== License gate 3/3: UI npm production tree ==="
 # dependency postinstall code runs inside the security job.
 if command -v npm &>/dev/null && [ -f graph-ui/package-lock.json ]; then
     if [ ! -d graph-ui/node_modules ]; then
-        (cd graph-ui && npm ci --ignore-scripts --silent)
+        (cd graph-ui && npm ci --ignore-scripts)
     fi
     # The optional native image-processing package may be absent from the
     # browser export. Establish that from this candidate's actual app/worker
