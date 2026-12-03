@@ -72,7 +72,7 @@ fi
 STRINGS_FILE=$(mktemp)
 SEC_CMDS=$(mktemp)
 SEC_CREDS=$(mktemp)
-trap 'rm -f "$STRINGS_FILE" "$SEC_CMDS" "$SEC_CREDS"' EXIT
+trap 'rm -f "$STRINGS_FILE" "$SEC_CMDS" "$SEC_CREDS" "${SEC_CMDS}.tmp" "${SEC_CREDS}.tmp"' EXIT
 "$STRINGS_TOOL" -n 4 "$BINARY" | sort -u > "$STRINGS_FILE"
 
 # Remove only byte-for-byte reviewed strings from the named detector candidates.
@@ -181,6 +181,9 @@ ALLOWED_UI_REFERENCE_URLS=(
     "https://arxiv.org/abs/1502.03167."
 )
 
+# Matched bytes may contain credentials even if a different rule flags them.
+# Report counts only. Review matching strings locally from the artifact.
+URL_COUNT=0
 while IFS= read -r url; do
     # Skip short false positives from binary data (e.g. "https://H9")
     if [[ ${#url} -lt 15 ]]; then
@@ -208,12 +211,14 @@ while IFS= read -r url; do
         fi
     done
     if ! $allowed; then
-        echo "BLOCKED: Unauthorized URL in binary: $url"
-        FAIL=1
+        URL_COUNT=$((URL_COUNT + 1))
     fi
 done < <(grep -oE 'https?://[a-zA-Z0-9._/~:@!$&()*+,;=?#%[-]+' "$STRINGS_FILE" || true)
 
-if [[ $FAIL -eq 0 ]]; then
+if [[ $URL_COUNT -gt 0 ]]; then
+    echo "BLOCKED: Unauthorized URL in binary: $URL_COUNT matches"
+    FAIL=1
+else
     echo "OK: All URLs are authorized."
 fi
 fi  # end !IS_SCRIPT URL audit
@@ -227,9 +232,6 @@ echo "--- Base64 payload detection ---"
 B64_COUNT=$(grep -cE '^[A-Za-z0-9+/]{100,}={0,2}$' "$STRINGS_FILE" || true)
 if [[ "$B64_COUNT" -gt 0 ]]; then
     echo "WARNING: Found $B64_COUNT potential base64-encoded strings > 100 chars"
-    grep -E '^[A-Za-z0-9+/]{100,}={0,2}$' "$STRINGS_FILE" | head -5 | while IFS= read -r s; do
-        echo "  ${s:0:80}..."
-    done
     # Warning only — tree-sitter grammar data can look like base64
 else
     echo "OK: No suspicious base64 payloads found."
@@ -263,8 +265,7 @@ if grep -wE "$DANGEROUS_CMDS" "$STRINGS_FILE" > "$SEC_CMDS" 2>/dev/null && [ -s 
         0d9431238bb1665cc08548a02889077577f6a5e2f7f945ccc8c5128cefa7d688
 fi
 if [ -s "$SEC_CMDS" ]; then
-    echo "BLOCKED: Dangerous commands found in binary:"
-    cat "$SEC_CMDS"
+    echo "BLOCKED: Dangerous commands found in binary: $(wc -l < "$SEC_CMDS") matching lines"
     FAIL=1
 else
     echo "OK: No dangerous commands found."
@@ -284,16 +285,15 @@ if grep -iE "$CRED_PATTERNS" "$STRINGS_FILE" > "$SEC_CREDS" 2>/dev/null; then
     # password-mode flag (_password=!1, password=!!e.password,
     # inputBox.password=this.password, inputBox.password=!1). The same two lines
     # appear on every platform. These hashes exempt no command or URL.
-    # A rebuilt bundle changes these bytes: the smoke log prints the lines,
-    # re-review them and replace both hashes (the 09-09 pair for
+    # If a rebuilt bundle changes these bytes, review the lines locally before
+    # replacing the hashes (the 09-09 pair for
     # assets/index-B4p3fUhm.js stopped matching with #2068).
     filter_reviewed_lines "$SEC_CREDS" \
         8b4df6dea02b9433ac5b7ddb9f186c0f38c9f016fa8c610aa9ef987ae4bd81cf \
         e4ef9bacb65321a35ae24f154aede5ea157d7c2f7e084c1c6adcd4d33b520325
 fi
 if [ -s "$SEC_CREDS" ]; then
-    echo "BLOCKED: Credential patterns found in binary:"
-    cat "$SEC_CREDS"
+    echo "BLOCKED: Credential patterns found in binary: $(wc -l < "$SEC_CREDS") matching lines"
     FAIL=1
 else
     echo "OK: No credential patterns found."

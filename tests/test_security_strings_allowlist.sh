@@ -145,6 +145,27 @@ else
     FAIL=$((FAIL + 1))
 fi
 
+# A flagged string can match multiple detectors. Their reports must identify
+# the findings without copying any matched text into the CI log.
+sentinel='SyntheticAuditValueNeverLog123'
+make_fixture "$TMP/no-log.bin" \
+    "wget https://audit-fixture.invalid/$sentinel?secret=$sentinel" \
+    "$sentinel$(printf '%0100d' 0)"
+status=0
+bash "$SCRIPT" "$TMP/no-log.bin" > "$TMP/no-log.txt" 2>&1 || status=$?
+if [[ "$status" -eq 1 ]] &&
+   grep -Fq "$URL_BLOCKED" "$TMP/no-log.txt" &&
+   grep -Fq "$COMMAND_BLOCKED" "$TMP/no-log.txt" &&
+   grep -Fq "$CREDENTIAL_BLOCKED" "$TMP/no-log.txt" &&
+   grep -Fq 'WARNING: Found 1 potential base64-encoded strings' "$TMP/no-log.txt" &&
+   ! grep -Fq "$sentinel" "$TMP/no-log.txt"; then
+    echo "PASS: findings are reported without disclosing matched text"
+    PASS=$((PASS + 1))
+else
+    echo "FAIL: finding was missing or matched text was disclosed"
+    FAIL=$((FAIL + 1))
+fi
+
 REFERENCES=(
     'https://web.dev/cross-origin-isolation-guide/'
     'https://code.visualstudio.com/docs/editor/codebasics#_multicursor-modifier).'
