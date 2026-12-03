@@ -121,34 +121,41 @@ grep -q 'probe: index refused' "$WORKDIR/index.out" ||
 
 # The evaluation plan indexes a language and then reads that index from its own
 # MCP session (docs/EVALUATION_PLAN.md §7). Asked to keep the runtime, a
-# successful run must leave its root behind and record, sourceably, the paths
+# successful run must leave its root behind and record the paths as JSON
 # that reach it — and they must be the paths the product processes actually
 # used. Unasked, the root is gone (asserted above). The fixture answers this
 # index with a minimal envelope, so what is kept is an index that succeeded.
 KEEP_LOG="$WORKDIR/keep-environment.log"
+KEEP_RESULTS="$WORKDIR/kept results"
+mkdir -p "$KEEP_RESULTS/keep"
+printf '%s\n' 'CBM_BENCH_RUNTIME_ROOT=/stale/root/from/an/earlier/run' > "$KEEP_RESULTS/keep/runtime-root.txt"
 keep_rc=0
 CBM_CACHE_DIR="$CALLER_CACHE" \
 CBM_RUNTIME_DIR="$CALLER_RUNTIME" \
 CBM_BENCH_ENV_PROBE="$KEEP_LOG" \
 CBM_BENCH_PROBE_INDEX_OK=1 \
 CBM_BENCH_KEEP_RUNTIME=1 \
-    "$ROOT/scripts/benchmark-index.sh" "$ENV_PROBE" keep "$REPO" "$WORKDIR/results" \
+    "$ROOT/scripts/benchmark-index.sh" "$ENV_PROBE" keep "$REPO" "$KEEP_RESULTS" \
     > "$WORKDIR/keep.out" 2>&1 || keep_rc=$?
 [[ "$keep_rc" -eq 0 ]] || fail "benchmark-index failed a run whose index succeeded (exit $keep_rc)"
-KEPT_PROJECT=$(cat "$WORKDIR/results/keep/project.txt" 2>/dev/null || true)
+KEPT_PROJECT=$(cat "$KEEP_RESULTS/keep/project.txt" 2>/dev/null || true)
 [[ "${KEPT_PROJECT%$'\r'}" == "probe" ]] ||
     fail "benchmark-index did not record the project the index reported: '${KEPT_PROJECT:-<none>}'"
-HANDOFF="$WORKDIR/results/keep/runtime-root.txt"
+HANDOFF="$KEEP_RESULTS/keep/runtime-root.json"
 [[ -s "$HANDOFF" ]] || fail "benchmark-index was asked to keep its runtime but recorded no handoff"
-KEPT_ROOT=$(bash -c '. "$1" && printf "%s" "${CBM_BENCH_RUNTIME_ROOT-}"' _ "$HANDOFF")
-KEPT_RUNTIME=$(bash -c '. "$1" && printf "%s" "${CBM_RUNTIME_DIR-}"' _ "$HANDOFF")
-KEPT_CACHE=$(bash -c '. "$1" && printf "%s" "${CBM_CACHE_DIR-}"' _ "$HANDOFF")
+[[ ! -e "$KEEP_RESULTS/keep/runtime-root.txt" ]] || fail "benchmark-index left a legacy shell handoff behind"
+handoff_value() {
+    python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))[sys.argv[2]])' "$HANDOFF" "$1"
+}
+KEPT_ROOT=$(handoff_value CBM_BENCH_RUNTIME_ROOT)
+KEPT_RUNTIME=$(handoff_value CBM_RUNTIME_DIR)
+KEPT_CACHE=$(handoff_value CBM_CACHE_DIR)
 [[ -n "$KEPT_ROOT" && -d "$KEPT_ROOT" && ! -L "$KEPT_ROOT" ]] ||
     fail "benchmark-index did not keep its runtime root: ${KEPT_ROOT:-<none>}"
 [[ -d "$KEPT_ROOT/cache" && -d "$KEPT_ROOT/runtime" ]] ||
     fail "the kept root $KEPT_ROOT lost its cache or runtime directory"
 grep -qF -- "${KEPT_CACHE}"$'\t'"${KEPT_RUNTIME}" "$KEEP_LOG" ||
-    fail "runtime-root.txt does not name the runtime and cache the product processes used"
+    fail "runtime-root.json does not name the runtime and cache the product processes used"
 rm -rf -- "$KEPT_ROOT"
 
 # If the destination is unusable after a successful stop, the harness still
@@ -160,13 +167,13 @@ CBM_CACHE_DIR="$CALLER_CACHE" \
 CBM_RUNTIME_DIR="$CALLER_RUNTIME" \
 CBM_BENCH_ENV_PROBE="$COLLISION_LOG" \
 CBM_BENCH_PROBE_INDEX_OK=1 \
-CBM_BENCH_PROBE_HANDOFF_DIR="$COLLISION_OUT/runtime-root.txt" \
+CBM_BENCH_PROBE_HANDOFF_DIR="$COLLISION_OUT/runtime-root.json" \
 CBM_BENCH_KEEP_RUNTIME=1 \
     "$ROOT/scripts/benchmark-index.sh" "$ENV_PROBE" keep-handoff-collision "$REPO" "$WORKDIR/results" \
     > "$WORKDIR/keep-handoff-collision.out" 2>&1 || collision_rc=$?
 [[ "$collision_rc" -ne 0 ]] || fail "benchmark-index exited 0 without publishing a handoff"
 assert_isolated "benchmark-index (keep, handoff collision)" "$COLLISION_LOG"
-[[ -d "$COLLISION_OUT/runtime-root.txt" ]] || fail "benchmark-index removed the colliding directory"
+[[ -d "$COLLISION_OUT/runtime-root.json" ]] || fail "benchmark-index removed the colliding directory"
 [[ -z $(find "$COLLISION_OUT" -name '.runtime-root.*' -print -quit) ]] ||
     fail "benchmark-index left a staged handoff behind"
 
@@ -175,7 +182,7 @@ assert_isolated "benchmark-index (keep, handoff collision)" "$COLLISION_LOG"
 # and keeps the root: the daemon may still be using it, so removing it is not
 # the harness's call. The refusal itself has to reach the output.
 STOP_LOG="$WORKDIR/keep-stop-refused-environment.log"
-STOP_HANDOFF="$WORKDIR/results/keep-stop-refused/runtime-root.txt"
+STOP_HANDOFF="$WORKDIR/results/keep-stop-refused/runtime-root.json"
 stop_rc=0
 CBM_CACHE_DIR="$CALLER_CACHE" \
 CBM_RUNTIME_DIR="$CALLER_RUNTIME" \
@@ -230,7 +237,7 @@ cbmrt.?* | cbmrt-?*) rm -rf -- "$TIMED_ROOT" ;;
 *) fail "benchmark-index used an unexpected private root: $TIMED_ROOT" ;;
 esac
 [[ "$timed_rc" -ne 0 ]] || fail "benchmark-index exited 0 after a timed-out stop"
-[[ ! -e "$WORKDIR/results/keep-stop-timeout/runtime-root.txt" ]] ||
+[[ ! -e "$WORKDIR/results/keep-stop-timeout/runtime-root.json" ]] ||
     fail "benchmark-index handed over a runtime after a timed-out stop"
 (( timed_root_kept )) || fail "benchmark-index removed a runtime root after a timed-out stop"
 grep -Fq -- '-s KILL 20' "$WORKDIR/timer.args" || fail "benchmark-index missed the stop deadline"
@@ -240,9 +247,9 @@ grep -Fq -- '-s KILL 20' "$WORKDIR/timer.args" || fail "benchmark-index missed t
 # over from an earlier run, since the evaluation loop reuses the results
 # directory.
 REFUSED_LOG="$WORKDIR/keep-refused-environment.log"
-REFUSED_HANDOFF="$WORKDIR/results/keep-refused/runtime-root.txt"
+REFUSED_HANDOFF="$WORKDIR/results/keep-refused/runtime-root.json"
 mkdir -p "${REFUSED_HANDOFF%/*}"
-echo 'CBM_BENCH_RUNTIME_ROOT=/stale/root/from/an/earlier/run' > "$REFUSED_HANDOFF"
+echo '{"CBM_BENCH_RUNTIME_ROOT":"/stale/root/from/an/earlier/run"}' > "$REFUSED_HANDOFF"
 refused_rc=0
 CBM_CACHE_DIR="$CALLER_CACHE" \
 CBM_RUNTIME_DIR="$CALLER_RUNTIME" \
@@ -261,9 +268,9 @@ assert_isolated "benchmark-index (keep, refused index)" "$REFUSED_LOG"
 # The same holds for a run that never reaches the index: one whose repository
 # does not exist fails during setup, and an earlier run's handoff in the reused
 # results directory must already be gone by then.
-SETUP_HANDOFF="$WORKDIR/results/setup-failed/runtime-root.txt"
+SETUP_HANDOFF="$WORKDIR/results/setup-failed/runtime-root.json"
 mkdir -p "${SETUP_HANDOFF%/*}"
-echo 'CBM_BENCH_RUNTIME_ROOT=/stale/root/from/an/earlier/run' > "$SETUP_HANDOFF"
+echo '{"CBM_BENCH_RUNTIME_ROOT":"/stale/root/from/an/earlier/run"}' > "$SETUP_HANDOFF"
 setup_rc=0
 CBM_CACHE_DIR="$CALLER_CACHE" \
 CBM_RUNTIME_DIR="$CALLER_RUNTIME" \

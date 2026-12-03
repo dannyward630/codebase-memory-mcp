@@ -274,8 +274,11 @@ then its index is **deleted** before the next language — so **only one project
 every index is genuinely cold. The skeleton:
 
 ```bash
-# Start clean: fresh results tree
-mkdir -p /tmp/eval-results
+# Keep the handoff files in a private results directory.
+results_dir=$(mktemp -d /tmp/cbm-eval.XXXXXX) || exit 1
+handoff_value() {
+  python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))[sys.argv[2]])' "$1" "$2"
+}
 
 for lang in $ALL_LANGS; do                      # ALL_LANGS = full 159-name list (§2 / §8)
   manifest_done "$lang" && continue             # [CR-8] skip already-completed languages
@@ -283,12 +286,24 @@ for lang in $ALL_LANGS; do                      # ALL_LANGS = full 159-name list
   # --- step 2: cold index in the main channel, TIMED (key metric) ---
   t0=$(now_ms)
   CBM_BENCH_KEEP_RUNTIME=1 \
-  scripts/benchmark-index.sh ~/.local/bin/codebase-memory-mcp "$lang" /tmp/bench/"$lang" /tmp/eval-results
+  scripts/benchmark-index.sh ~/.local/bin/codebase-memory-mcp "$lang" /tmp/bench/"$lang" "$results_dir" || continue
   index_ms=$(( $(now_ms) - t0 ))                 # clone+index wall-clock → manifest + report (§5)
   # The harness indexes into a run-private root (#1696). CBM_BENCH_KEEP_RUNTIME leaves that
   # root behind on success and records its paths; the graph session in steps 4-7 must be
   # started with these CBM_RUNTIME_DIR / CBM_CACHE_DIR, and step 8 removes the root.
-  set -a; . /tmp/eval-results/"$lang"/runtime-root.txt; set +a
+  handoff="$results_dir/$lang/runtime-root.json"
+  CBM_BENCH_RUNTIME_ROOT=$(handoff_value "$handoff" CBM_BENCH_RUNTIME_ROOT) || continue
+  CBM_RUNTIME_DIR=$(handoff_value "$handoff" CBM_RUNTIME_DIR) || continue
+  CBM_CACHE_DIR=$(handoff_value "$handoff" CBM_CACHE_DIR) || continue
+  case "${CBM_BENCH_RUNTIME_ROOT%/*}" in
+    /tmp|/private/tmp) ;;
+    *) continue ;;
+  esac
+  [[ "${CBM_BENCH_RUNTIME_ROOT##*/}" == cbmrt.?* &&
+     -d "$CBM_BENCH_RUNTIME_ROOT" && ! -L "$CBM_BENCH_RUNTIME_ROOT" &&
+     "${CBM_RUNTIME_DIR%/*}" == "$CBM_BENCH_RUNTIME_ROOT" && "${CBM_RUNTIME_DIR##*/}" == runtime &&
+     "${CBM_CACHE_DIR%/*}" == "$CBM_BENCH_RUNTIME_ROOT" && "${CBM_CACHE_DIR##*/}" == cache ]] || continue
+  export CBM_RUNTIME_DIR CBM_CACHE_DIR
 
   # --- step 3: record per-type histograms (zeros back-filled) ---
   #   node-types.json, edge-types.json  (every label + all 32 edge types, zeros kept, §7 below)
@@ -871,15 +886,9 @@ Deep-Dive section.
 # 1. Clone all 159 repos (shallow; skip existing)
 scripts/clone-bench-repos.sh /tmp/bench
 
-# 2. Cold index all 159 (LSP cohort in full mode). Each language is indexed into a run-private
-#    runtime and cache (#1696); CBM_BENCH_KEEP_RUNTIME=1 keeps that root after a successful
-#    index and records its paths in /tmp/eval-results/<lang>/runtime-root.txt. Source it
-#    before the graph phase, then stop the daemon and remove the root, as in §7 step 8.
-mkdir -p /tmp/eval-results
-for lang in $ALL_LANGS; do
-  CBM_BENCH_KEEP_RUNTIME=1 \
-  scripts/benchmark-index.sh ~/.local/bin/codebase-memory-mcp "$lang" /tmp/bench/"$lang" /tmp/eval-results
-done
+# 2. Follow the per-language loop in §7. Read each runtime-root.json as data before
+#    the graph phase, then stop the daemon and remove its private root before indexing
+#    the next language.
 
 # 3. Cross-repo pass for the 9 LSP pairs (index each service dir, then cross-repo-intelligence)
 #    index_repository(mode="cross-repo-intelligence", target_projects=[callee])  — see §11.1
