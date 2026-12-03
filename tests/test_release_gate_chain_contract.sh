@@ -151,6 +151,16 @@ if "publish-final" in blocks and "publish-mcp-registry" in needs("publish-final"
         "      release is the product and the registry entry is metadata; a\n"
         "      registry-preview outage must never hold up a release.")
 
+# A draft's assets must be public before Go can advertise the wrapper version.
+go_publish = blocks.get("publish-go", "")
+if (needs("publish-go") != "[publish-final]"
+        or "needs.publish-final.result == 'success'" not in cond("publish-go")):
+    failures.append("publish-go: require the public release job to succeed before tagging")
+if "pkg/go/" in blocks.get("release-draft", ""):
+    failures.append("release-draft: must not publish the Go module tag")
+if '"$GITHUB_SHA:refs/tags/pkg/go/$VERSION"' not in go_publish:
+    failures.append("publish-go: push the nested module tag at the dispatched SHA")
+
 # 3. Candidate selection is part of the reusable build boundary. Native jobs
 #    may upload only candidate pairs; the reusable workflow must not complete
 #    until one candidate in each of the eight immutable target tuples has been
