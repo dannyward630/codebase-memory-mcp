@@ -84,19 +84,6 @@ native_path() {
     fi
 }
 
-# Per-run scratch root; everything created lives under here for clean teardown.
-SCRATCH="$(mktemp -d 2>/dev/null || mktemp -d -t cbmsmoke)"
-cleanup() {
-    # Best-effort: kill any lingering server, close fds, remove scratch.
-    if [ -n "${SERVER_PID:-}" ]; then
-        kill "$SERVER_PID" 2>/dev/null || true
-    fi
-    exec 3>&- 2>/dev/null || true
-    exec 4<&- 2>/dev/null || true
-    [ -n "${SCRATCH:-}" ] && rm -rf "$SCRATCH" 2>/dev/null || true
-}
-trap cleanup EXIT
-
 # ── Bounded command runner ────────────────────────────────────────────────
 # Run a command with a wall-clock bound WITHOUT `sleep` loops. Prefers the
 # `timeout`/`gtimeout` binaries (coreutils, present on Linux + msys2; on macOS
@@ -468,15 +455,18 @@ mcp_alive() {
 # server. We also hard-kill the wedged process immediately so the EOF-exit check
 # does not block on a server that will never honour EOF.
 SERVER_WEDGED=0
-mcp_mark_wedged() {
-    SERVER_WEDGED=1
+mcp_stop() {
     if [ -n "$SERVER_PID" ]; then
         kill -9 "$SERVER_PID" 2>/dev/null || true
         wait "$SERVER_PID" 2>/dev/null || true
     fi
-    exec 3>&- 2>/dev/null || true
-    exec 4<&- 2>/dev/null || true
+    exec 3>&- 4<&-
     SERVER_PID=""
+}
+
+mcp_mark_wedged() {
+    SERVER_WEDGED=1
+    mcp_stop
 }
 
 # ── Invariant 3: initialize handshake WITHOUT closing stdin (bug #513) ──────
@@ -1067,6 +1057,17 @@ inv_shared_libs() {
 # ══════════════════════════════════════════════════════════════════════════
 #  RUN ALL INVARIANTS
 # ══════════════════════════════════════════════════════════════════════════
+script_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)" || exit 1
+source "$script_dir/test-runtime.sh" || exit 1
+cleanup() {
+    mcp_stop
+    cbm_test_runtime_cleanup "$BINARY"
+}
+trap cleanup EXIT
+cbm_test_runtime_init || exit 1
+SCRATCH="$CBM_TEST_RUNTIME_ROOT/smoke"
+mkdir -- "$SCRATCH" || exit 1
+
 echo "=== smoke-invariants: binary=$BINARY ==="
 echo "--- platform: $(uname -s 2>/dev/null || echo unknown) ---"
 

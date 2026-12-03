@@ -36,6 +36,10 @@ case "${1-}" in
     --version) echo "v0.0.0-probe"; exit 0 ;;
     daemon) [[ "${2-}" == status ]] && exit 1; exit 0 ;;
 esac
+if [ "$#" -eq 0 ]; then
+    while IFS= read -r line; do printf '{}\n'; done
+    exit 0
+fi
 echo '{}'
 exit 0
 EOF
@@ -46,38 +50,39 @@ CALLER_RUNTIME="$WORKDIR/caller-runtime"
 ENV_LOG="$WORKDIR/environment.log"
 mkdir -p "$CALLER_CACHE" "$CALLER_RUNTIME"
 
-# The fixture answers nothing beyond --version, so the smoke fails early; only
-# the environment it handed to the product is under test here.
-CBM_CACHE_DIR="$CALLER_CACHE" \
-CBM_RUNTIME_DIR="$CALLER_RUNTIME" \
-CBM_SMOKE_ENV_PROBE="$ENV_LOG" \
-    "$ROOT/scripts/smoke-test.sh" "$ENV_PROBE" > "$WORKDIR/smoke.out" 2>&1 || true
-
-[[ -s "$ENV_LOG" ]] || fail "smoke-test did not execute the environment-probe fixture"
-
+# Use only a stub binary. Check the environment of every invocation.
 CALLER_CACHE_NORMALIZED=$(normalize_path "$CALLER_CACHE")
 CALLER_RUNTIME_NORMALIZED=$(normalize_path "$CALLER_RUNTIME")
-private_root=""
-while IFS=$'\t' read -r child_cache_raw child_runtime_raw; do
-    child_cache=$(normalize_path "$child_cache_raw")
-    child_runtime=$(normalize_path "$child_runtime_raw")
-    if [[ -z "$child_runtime" || "$child_runtime" == "$CALLER_RUNTIME_NORMALIZED" ]]; then
-        fail "smoke-test exposed the caller CBM_RUNTIME_DIR to a product process"
-    fi
-    if [[ -z "$child_cache" || "$child_cache" == "$CALLER_CACHE_NORMALIZED" ]]; then
-        fail "smoke-test exposed the caller CBM_CACHE_DIR to a product process"
-    fi
-    if [[ "${child_runtime%/*}" != "${child_cache%/*}" ||
-          "${child_runtime##*/}" != "runtime" || "${child_cache##*/}" != "cache" ]]; then
-        fail "smoke runtime/cache were not isolated beneath one private root"
-    fi
-    if [[ -n "$private_root" && "$private_root" != "${child_runtime%/*}" ]]; then
-        fail "smoke-test switched private roots mid-run"
-    fi
-    private_root="${child_runtime%/*}"
-done < "$ENV_LOG"
+for harness in smoke-test smoke-invariants; do
+    : > "$ENV_LOG"
+    CBM_CACHE_DIR="$CALLER_CACHE" \
+    CBM_RUNTIME_DIR="$CALLER_RUNTIME" \
+    CBM_SMOKE_ENV_PROBE="$ENV_LOG" \
+        "$ROOT/scripts/$harness.sh" "$ENV_PROBE" </dev/null > "$WORKDIR/$harness.out" 2>&1 || true
 
-[[ ! -e "$private_root" ]] || fail "smoke-test left its private root behind: $private_root"
+    [[ -s "$ENV_LOG" ]] || fail "$harness did not execute the environment-probe fixture"
+    private_root=""
+    while IFS=$'\t' read -r child_cache_raw child_runtime_raw; do
+        child_cache=$(normalize_path "$child_cache_raw")
+        child_runtime=$(normalize_path "$child_runtime_raw")
+        if [[ -z "$child_runtime" || "$child_runtime" == "$CALLER_RUNTIME_NORMALIZED" ]]; then
+            fail "$harness exposed the caller CBM_RUNTIME_DIR to a product process"
+        fi
+        if [[ -z "$child_cache" || "$child_cache" == "$CALLER_CACHE_NORMALIZED" ]]; then
+            fail "$harness exposed the caller CBM_CACHE_DIR to a product process"
+        fi
+        if [[ "${child_runtime%/*}" != "${child_cache%/*}" ||
+              "${child_runtime##*/}" != "runtime" || "${child_cache##*/}" != "cache" ]]; then
+            fail "$harness runtime/cache were not isolated beneath one private root"
+        fi
+        if [[ -n "$private_root" && "$private_root" != "${child_runtime%/*}" ]]; then
+            fail "$harness switched private roots mid-run"
+        fi
+        private_root="${child_runtime%/*}"
+    done < "$ENV_LOG"
+
+    [[ ! -e "$private_root" ]] || fail "$harness left its private root behind: $private_root"
+done
 
 # The run above exits through the fixture trap, so it cannot show what happens
 # to the private root when the harness dies before that trap exists — the
