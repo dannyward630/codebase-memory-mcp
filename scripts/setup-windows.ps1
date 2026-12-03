@@ -83,6 +83,38 @@ function Configure-ClaudeCode($McpConfig) {
     }
 }
 
+function Save-CbmSetupInstaller {
+    param([Uri]$Uri, [string]$Destination, [bool]$Loopback)
+
+    Add-Type -AssemblyName System.Net.Http
+    $handler = [System.Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $handler.UseProxy = -not $Loopback
+    $client = [System.Net.Http.HttpClient]::new($handler)
+    try {
+        $client.Timeout = [TimeSpan]::FromMinutes(2)
+        $client.MaxResponseContentBufferSize = 1048576
+        # ResponseContentRead applies both limits before any bytes are written.
+        $response = $client.GetAsync(
+            $Uri, [System.Net.Http.HttpCompletionOption]::ResponseContentRead
+        ).GetAwaiter().GetResult()
+        try {
+            if ($response.StatusCode -ne [System.Net.HttpStatusCode]::OK) {
+                throw "unexpected HTTP status $([int]$response.StatusCode) for install.ps1"
+            }
+            $content = $response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+            if ($content.Length -eq 0) {
+                throw "fetched an empty install.ps1"
+            }
+            [System.IO.File]::WriteAllBytes($Destination, $content)
+        } finally {
+            $response.Dispose()
+        }
+    } finally {
+        $client.Dispose()
+    }
+}
+
 function Test-WSL {
     try {
         $null = wsl.exe --status 2>&1
@@ -312,11 +344,7 @@ if ($FromSource) {
     $failure = $null
     try {
         Write-Host "Fetching install.ps1..." -ForegroundColor White
-        Invoke-WebRequest -Uri $installerUrl -OutFile $installer -UseBasicParsing -MaximumRedirection 0
-        if (-not (Test-Path -LiteralPath $installer -PathType Leaf) -or
-            (Get-Item -LiteralPath $installer).Length -eq 0) {
-            throw "fetched an empty install.ps1 from $installerUrl"
-        }
+        Save-CbmSetupInstaller -Uri $installerUri -Destination $installer -Loopback $loopbackHttp
         Write-Ok "install.ps1 fetched"
 
         Write-Host ""

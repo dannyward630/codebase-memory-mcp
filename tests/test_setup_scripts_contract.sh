@@ -208,6 +208,10 @@ printf '%s  %s\n' "$WRONG_DIGEST" "$ARCHIVE" > "$FIXTURE/bad/checksums.txt"
 cp "$FIXTURE/good/checksums.txt" "$FIXTURE/oversized/checksums.txt"
 head -c 1048576 /dev/zero | tr '\000' ' ' >> "$FIXTURE/oversized/checksums.txt"
 
+# A bootstrap download must fit in its own limit before Bash runs it.
+mkdir "$FIXTURE/oversized-bootstrap"
+head -c 1048577 /dev/zero > "$FIXTURE/oversized-bootstrap/install.sh"
+
 # The server owns the ephemeral bind and prints its banner only after the
 # port is published; reading that banner from a FIFO is the readiness signal
 # (no polling, no timer). Request logs go to a file so nothing is written to
@@ -345,6 +349,10 @@ assert_refused "oversized" "checksums.txt exceeds the 1 MiB safety limit"
 [ "$(tr -d '[:space:]' < "$RUN_TRACE.checksum-bytes")" = "1048577" ] ||
     { show_log; fail "oversized: staging must stop one byte beyond the limit"; }
 echo "OK: oversized checksums.txt -> bounded transfer, nothing installed, stub never ran"
+
+run_setup oversized-bootstrap oversized-bootstrap pipe "$PATH"
+assert_refused "oversized-bootstrap" "Could not fetch install.sh"
+echo "OK: oversized installer script -> refused before execution"
 
 run_setup no-hash-tool good pipe "$WORK/tools"
 assert_refused "no-hash-tool" "sha256sum or shasum is required"
