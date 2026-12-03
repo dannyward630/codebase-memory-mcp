@@ -201,6 +201,40 @@ esac
 grep -q 'probe: daemon NOT stopped' "$WORKDIR/keep-stop-refused.out" ||
     fail "benchmark-index did not surface why its daemon refused to stop"
 
+# A controller timeout has the same ownership outcome as a refused stop.
+# Simulate the deadline without starting a daemon or waiting for 20 seconds.
+TIMER_DIR="$WORKDIR/timer-bin"
+mkdir "$TIMER_DIR"
+cat > "$TIMER_DIR/timeout" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "$CBM_BENCH_TIMER_LOG"
+exit 124
+EOF
+chmod +x "$TIMER_DIR/timeout"
+TIMED_LOG="$WORKDIR/keep-stop-timeout-environment.log"
+timed_rc=0
+PATH="$TIMER_DIR:$PATH" \
+CBM_BENCH_TIMER_LOG="$WORKDIR/timer.args" \
+CBM_BENCH_ENV_PROBE="$TIMED_LOG" \
+CBM_BENCH_PROBE_INDEX_OK=1 \
+CBM_BENCH_KEEP_RUNTIME=1 \
+    "$ROOT/scripts/benchmark-index.sh" "$ENV_PROBE" keep-stop-timeout "$REPO" "$WORKDIR/results" \
+    > "$WORKDIR/keep-stop-timeout.out" 2>&1 || timed_rc=$?
+[[ -s "$TIMED_LOG" ]] || fail "benchmark-index did not execute the timed-stop fixture"
+TIMED_RUNTIME=$(normalize_path "$(tail -n 1 "$TIMED_LOG" | cut -f2)")
+TIMED_ROOT="${TIMED_RUNTIME%/*}"
+timed_root_kept=0
+[[ ! -d "$TIMED_ROOT/runtime" ]] || timed_root_kept=1
+case "${TIMED_ROOT##*/}" in
+cbmrt.?* | cbmrt-?*) rm -rf -- "$TIMED_ROOT" ;;
+*) fail "benchmark-index used an unexpected private root: $TIMED_ROOT" ;;
+esac
+[[ "$timed_rc" -ne 0 ]] || fail "benchmark-index exited 0 after a timed-out stop"
+[[ ! -e "$WORKDIR/results/keep-stop-timeout/runtime-root.txt" ]] ||
+    fail "benchmark-index handed over a runtime after a timed-out stop"
+(( timed_root_kept )) || fail "benchmark-index removed a runtime root after a timed-out stop"
+grep -Fq -- '-s KILL 20' "$WORKDIR/timer.args" || fail "benchmark-index missed the stop deadline"
+
 # Asked to keep the runtime and refused the index, the harness has nothing worth
 # keeping: the run fails, no root survives, and no handoff is written — nor left
 # over from an earlier run, since the evaluation loop reuses the results
