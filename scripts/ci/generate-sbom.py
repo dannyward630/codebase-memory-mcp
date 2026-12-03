@@ -97,6 +97,13 @@ sbom = {
             "versionInfo": monaco_version,
             "licenseDeclared": "MIT",
             "downloadLocation": f"https://registry.npmjs.org/monaco-editor/-/monaco-editor-{monaco_version}.tgz",
+            "externalRefs": [
+                {
+                    "referenceCategory": "PACKAGE-MANAGER",
+                    "referenceType": "purl",
+                    "referenceLocator": f"pkg:npm/monaco-editor@{monaco_version}",
+                },
+            ],
             "filesAnalyzed": False,
             "comment": "Bundled into the CBM Lens frontend.",
         },
@@ -106,6 +113,13 @@ sbom = {
             "versionInfo": dompurify_version,
             "licenseDeclared": dompurify_license,
             "downloadLocation": f"https://registry.npmjs.org/dompurify/-/dompurify-{dompurify_version}.tgz",
+            "externalRefs": [
+                {
+                    "referenceCategory": "PACKAGE-MANAGER",
+                    "referenceType": "purl",
+                    "referenceLocator": f"pkg:npm/dompurify@{dompurify_version}",
+                },
+            ],
             "filesAnalyzed": False,
             "comment": "Version embedded by Monaco Editor.",
         },
