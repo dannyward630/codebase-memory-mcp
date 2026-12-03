@@ -19,9 +19,8 @@ for required in \
     'SOAK_PROJECT_JSON=$(python3 -c' \
     'mcp_response_project()' \
     'PROJ_NAME=$(mcp_response_project "$MCP_LAST_RESPONSE")' \
-    'FAIL: soak DACL normalize' \
-    'FAIL: soak DACL stamp' \
-    'FAIL: soak child DACL reset' \
+    'source "$(dirname "${BASH_SOURCE[0]}")/test-runtime.sh"' \
+    'cbm_test_runtime_init' \
     'SOAK_NATIVE_WINDOWS=false' \
     "eval 'coproc CBM_SOAK_SERVER {" \
     'SERVER_PID=$CBM_SOAK_SERVER_PID' \
@@ -38,11 +37,6 @@ for required in \
         exit 1
     fi
 done
-
-if grep -Fq 'WARN: soak DACL stamp failed' "$soak"; then
-    echo "FAIL: native-Windows soak must fail closed when its trusted-root DACL cannot be set" >&2
-    exit 1
-fi
 
 if grep -Fq '"repo_path":"$SOAK_PROJECT"' "$soak"; then
     echo "FAIL: soak must not send an unconverted host/MSYS project path to a Windows binary" >&2

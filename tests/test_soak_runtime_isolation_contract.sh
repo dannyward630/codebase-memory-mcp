@@ -30,10 +30,21 @@ normalize_path() {
 }
 
 ENV_PROBE="$WORKDIR/environment-probe"
+native_windows=false
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+        ENV_PROBE+=".exe"
+        native_windows=true
+        ;;
+esac
 cat > "$ENV_PROBE" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\t%s\n' "${CBM_CACHE_DIR-}" "${CBM_RUNTIME_DIR-}" >> "$CBM_SOAK_ENV_PROBE"
+printf '%s\t%s\t%s\n' "${CBM_CACHE_DIR-}" "${CBM_RUNTIME_DIR-}" "$0" >> "$CBM_SOAK_ENV_PROBE"
 [[ "${1-} ${2-}" == "daemon status" ]] && exit 1
+# Give the native Bash coprocess time to hand its descriptors to the parent.
+if [[ "$0" == *.exe ]]; then
+    sleep 1
+fi
 exit 0
 EOF
 chmod +x "$ENV_PROBE"
@@ -53,12 +64,15 @@ RESULTS_DIR="$WORKDIR/results" \
     "$ROOT/scripts/soak-test.sh" "$ENV_PROBE" 1 --skip-crash-test \
     > "$WORKDIR/soak.out" 2>&1 || true
 
-[[ -s "$ENV_LOG" ]] || fail "soak-test did not execute the environment-probe fixture"
+if [[ ! -s "$ENV_LOG" ]]; then
+    cat "$WORKDIR/soak.out" >&2
+    fail "soak-test did not execute the environment-probe fixture"
+fi
 
 CALLER_CACHE_NORMALIZED=$(normalize_path "$CALLER_CACHE")
 CALLER_RUNTIME_NORMALIZED=$(normalize_path "$CALLER_RUNTIME")
 private_root=""
-while IFS=$'\t' read -r child_cache_raw child_runtime_raw; do
+while IFS=$'\t' read -r child_cache_raw child_runtime_raw child_binary_raw; do
     child_cache=$(normalize_path "$child_cache_raw")
     child_runtime=$(normalize_path "$child_runtime_raw")
     if [[ -z "$child_runtime" || "$child_runtime" == "$CALLER_RUNTIME_NORMALIZED" ]]; then
@@ -75,6 +89,11 @@ while IFS=$'\t' read -r child_cache_raw child_runtime_raw; do
         fail "soak-test switched private roots mid-run"
     fi
     private_root="${child_runtime%/*}"
+    if $native_windows; then
+        child_binary=$(normalize_path "$child_binary_raw")
+        [[ "$child_binary" == "$private_root/codebase-memory-mcp.exe" ]] ||
+            fail "Windows soak used a binary outside the protected runtime root"
+    fi
 done < "$ENV_LOG"
 
 [[ ! -e "$private_root" ]] || fail "soak-test left its private root behind: $private_root"
