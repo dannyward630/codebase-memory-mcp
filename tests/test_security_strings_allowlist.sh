@@ -166,6 +166,32 @@ else
     FAIL=$((FAIL + 1))
 fi
 
+# Each detector must distinguish a grep error from a clean result.
+mkdir "$TMP/error-bin"
+cat > "$TMP/error-bin/grep" <<'SH'
+#!/usr/bin/env bash
+if [[ "$1" == "$FAIL_GREP_OPTION" ]]; then
+    exit 2
+fi
+exec "$REAL_GREP" "$@"
+SH
+chmod +x "$TMP/error-bin/grep"
+real_grep=$(command -v grep)
+make_fixture "$TMP/grep-error.bin" 'wget'
+for option in -oE -cE -wE -vE -iE; do
+    status=0
+    PATH="$TMP/error-bin:$PATH" FAIL_GREP_OPTION="$option" REAL_GREP="$real_grep" \
+        bash "$SCRIPT" "$TMP/grep-error.bin" > "$TMP/grep-error.log" 2>&1 || status=$?
+    if [[ "$status" -eq 2 ]] &&
+       grep -Fq 'FAIL: binary string detector could not complete' "$TMP/grep-error.log"; then
+        echo "PASS: grep $option error fails the audit"
+        PASS=$((PASS + 1))
+    else
+        echo "FAIL: grep $option error did not stop the audit"
+        FAIL=$((FAIL + 1))
+    fi
+done
+
 REFERENCES=(
     'https://web.dev/cross-origin-isolation-guide/'
     'https://code.visualstudio.com/docs/editor/codebasics#_multicursor-modifier).'

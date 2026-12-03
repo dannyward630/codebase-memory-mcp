@@ -70,10 +70,22 @@ fi
 
 # Extract all printable strings (min length 4)
 STRINGS_FILE=$(mktemp)
+SEC_URLS=$(mktemp)
 SEC_CMDS=$(mktemp)
 SEC_CREDS=$(mktemp)
-trap 'rm -f "$STRINGS_FILE" "$SEC_CMDS" "$SEC_CREDS" "${SEC_CMDS}.tmp" "${SEC_CREDS}.tmp"' EXIT
+trap 'rm -f "$STRINGS_FILE" "$SEC_URLS" "$SEC_CMDS" "$SEC_CREDS" "${SEC_CMDS}.tmp" "${SEC_CREDS}.tmp"' EXIT
 "$STRINGS_TOOL" -n 4 "$BINARY" | sort -u > "$STRINGS_FILE"
+
+# grep exits 1 for an empty result. Every other nonzero status means the
+# detector did not complete and must stop the audit.
+audit_grep() {
+    local status=0
+    grep "$@" 2>/dev/null || status=$?
+    if (( status > 1 )); then
+        echo "FAIL: binary string detector could not complete (grep exit $status)" >&2
+        return "$status"
+    fi
+}
 
 # Remove only byte-for-byte reviewed strings from the named detector candidates.
 # Hash the entire extracted line, excluding its line terminator, without trimming
@@ -184,6 +196,7 @@ ALLOWED_UI_REFERENCE_URLS=(
 # Matched bytes may contain credentials even if a different rule flags them.
 # Report counts only. Review matching strings locally from the artifact.
 URL_COUNT=0
+audit_grep -oE 'https?://[a-zA-Z0-9._/~:@!$&()*+,;=?#%[-]+' "$STRINGS_FILE" > "$SEC_URLS"
 while IFS= read -r url; do
     # Skip short false positives from binary data (e.g. "https://H9")
     if [[ ${#url} -lt 15 ]]; then
@@ -213,7 +226,7 @@ while IFS= read -r url; do
     if ! $allowed; then
         URL_COUNT=$((URL_COUNT + 1))
     fi
-done < <(grep -oE 'https?://[a-zA-Z0-9._/~:@!$&()*+,;=?#%[-]+' "$STRINGS_FILE" || true)
+done < "$SEC_URLS"
 
 if [[ $URL_COUNT -gt 0 ]]; then
     echo "BLOCKED: Unauthorized URL in binary: $URL_COUNT matches"
@@ -229,7 +242,7 @@ echo ""
 echo "--- Base64 payload detection ---"
 
 # Look for base64-like strings longer than 100 chars (potential encoded payloads)
-B64_COUNT=$(grep -cE '^[A-Za-z0-9+/]{100,}={0,2}$' "$STRINGS_FILE" || true)
+B64_COUNT=$(audit_grep -cE '^[A-Za-z0-9+/]{100,}={0,2}$' "$STRINGS_FILE")
 if [[ "$B64_COUNT" -gt 0 ]]; then
     echo "WARNING: Found $B64_COUNT potential base64-encoded strings > 100 chars"
     # Warning only — tree-sitter grammar data can look like base64
@@ -254,9 +267,10 @@ ALLOWED_DANGEROUS=(
     '^telnet$'  # rst tree-sitter grammar: valid_schemas[] in vendored/grammars/rst/tree_sitter_rst/chars.c
     '^wget$'    # src/pipeline/pass_shell.c: the program name a script's curl / wget HTTP_CALLS compares and records as `via`
 )
-if grep -wE "$DANGEROUS_CMDS" "$STRINGS_FILE" > "$SEC_CMDS" 2>/dev/null && [ -s "$SEC_CMDS" ]; then
+audit_grep -wE "$DANGEROUS_CMDS" "$STRINGS_FILE" > "$SEC_CMDS"
+if [ -s "$SEC_CMDS" ]; then
     for allow in "${ALLOWED_DANGEROUS[@]}"; do
-        grep -vE "$allow" "$SEC_CMDS" > "${SEC_CMDS}.tmp" || true
+        audit_grep -vE "$allow" "$SEC_CMDS" > "${SEC_CMDS}.tmp"
         mv "${SEC_CMDS}.tmp" "$SEC_CMDS"
     done
     # Monaco 0.56.0 shell tokenizer: wget/telnet occur in its command keyword
@@ -278,7 +292,8 @@ echo ""
 echo "--- Credential pattern detection ---"
 
 CRED_PATTERNS='password=|secret=|api_key=|apikey=|auth_token=|private_key='
-if grep -iE "$CRED_PATTERNS" "$STRINGS_FILE" > "$SEC_CREDS" 2>/dev/null; then
+audit_grep -iE "$CRED_PATTERNS" "$STRINGS_FILE" > "$SEC_CREDS"
+if [ -s "$SEC_CREDS" ]; then
     # Monaco 0.56.0 quick-input password mode is a boolean/UI property, not a
     # credential. Reviewed full lines of the graph-ui bundle as CI builds it
     # since #2068: 15,644 and 72,472 bytes; every match is the input box's
