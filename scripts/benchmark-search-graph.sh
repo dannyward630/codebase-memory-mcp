@@ -47,14 +47,17 @@ REPO_JSON=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$REPO"
 # repository, a refused daemon, a malformed envelope — is unrecoverable.
 INDEX_JSON=$("$BINARY" cli index_repository "{\"repo_path\":$REPO_JSON,\"mode\":\"full\"}" \
     2>"$INDEX_ERR" || echo '{}')
-PROJECT=$(echo "$INDEX_JSON" | python3 -c "
+PROJECT_JSON=$(printf '%s\n' "$INDEX_JSON" | python3 -c "
 import json, sys
 d = json.load(sys.stdin)
 if 'content' in d:
     d = json.loads(d['content'][0]['text'])
-print(d.get('project', ''))
+project = d.get('project')
+if not isinstance(project, str) or not project:
+    sys.exit('index response has no project name')
+print(json.dumps(project))
 " 2>>"$INDEX_ERR" || echo "")
-if [ -z "$PROJECT" ]; then
+if [ -z "$PROJECT_JSON" ]; then
     echo "index of $REPO did not report a project" >&2
     if [ -s "$INDEX_ERR" ]; then
         echo "--- index/parse stderr ---" >&2
@@ -68,7 +71,7 @@ if [ -z "$PROJECT" ]; then
 fi
 
 echo "Binary:  $BINARY"
-echo "Project: $PROJECT (indexed from $REPO)"
+printf 'Project: %s (indexed from %s)\n' "$PROJECT_JSON" "$REPO"
 echo ""
 
 run_case() {
@@ -77,7 +80,7 @@ run_case() {
     local start end elapsed_ms result
 
     start=$(date +%s%3N)
-    result=$(echo "$request" | "$BINARY" 2>/dev/null || true)
+    result=$(printf '%s\n' "$request" | "$BINARY" 2>/dev/null || true)
     end=$(date +%s%3N)
     elapsed_ms=$(( end - start ))
 
@@ -97,21 +100,19 @@ except Exception:
 }
 
 sg() {
-    local project="$1"
-    local args="$2"
-    printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_graph","arguments":{"project":"%s",%s}}}' \
-        "$project" "$args"
+    printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_graph","arguments":{"project":%s,%s}}}' \
+        "$PROJECT_JSON" "$1"
 }
 
 echo "=== search_graph name_pattern= benchmarks ==="
-run_case "name_pattern=.*Controller.*"         "$(sg "$PROJECT" '"name_pattern":".*Controller.*","limit":20')"
-run_case "name_pattern=.*Service.*"            "$(sg "$PROJECT" '"name_pattern":".*Service.*","limit":20')"
-run_case "name_pattern=.*Repository.*"         "$(sg "$PROJECT" '"name_pattern":".*Repository.*","limit":20')"
-run_case "name_pattern=specificFunctionName"   "$(sg "$PROJECT" '"name_pattern":"specificFunctionName","limit":20')"
-run_case "label=Method + name_pattern=.*get.*" "$(sg "$PROJECT" '"label":"Method","name_pattern":".*get.*","limit":20')"
+run_case "name_pattern=.*Controller.*"         "$(sg '"name_pattern":".*Controller.*","limit":20')"
+run_case "name_pattern=.*Service.*"            "$(sg '"name_pattern":".*Service.*","limit":20')"
+run_case "name_pattern=.*Repository.*"         "$(sg '"name_pattern":".*Repository.*","limit":20')"
+run_case "name_pattern=specificFunctionName"   "$(sg '"name_pattern":"specificFunctionName","limit":20')"
+run_case "label=Method + name_pattern=.*get.*" "$(sg '"label":"Method","name_pattern":".*get.*","limit":20')"
 
 echo ""
 echo "=== search_graph query= benchmarks (BM25 path) ==="
-run_case "query=controller service handler"                   "$(sg "$PROJECT" '"query":"controller service handler","limit":20')"
-run_case "query=user authentication permission role"          "$(sg "$PROJECT" '"query":"user authentication permission role","limit":20')"
-run_case "query=create update delete manage list view admin"  "$(sg "$PROJECT" '"query":"create update delete manage list view admin","limit":20')"
+run_case "query=controller service handler"                   "$(sg '"query":"controller service handler","limit":20')"
+run_case "query=user authentication permission role"          "$(sg '"query":"user authentication permission role","limit":20')"
+run_case "query=create update delete manage list view admin"  "$(sg '"query":"create update delete manage list view admin","limit":20')"

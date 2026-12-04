@@ -38,6 +38,10 @@ cat > "$ENV_PROBE" <<'EOF'
 printf '%s\t%s\n' "${CBM_CACHE_DIR-}" "${CBM_RUNTIME_DIR-}" >> "$CBM_BENCH_ENV_PROBE"
 if [[ "${1-} ${2-}" == "cli index_repository" ]]; then
     [[ -z "${CBM_BENCH_REQUEST_LOG-}" ]] || printf '%s\n' "${3-}" >> "$CBM_BENCH_REQUEST_LOG"
+    if [[ -n "${CBM_BENCH_PROBE_PROJECT_JSON-}" ]]; then
+        printf '%s\n' "$CBM_BENCH_PROBE_PROJECT_JSON"
+        exit 0
+    fi
     if [[ -n "${CBM_BENCH_PROBE_INDEX_OK-}" ]]; then
         printf '%s\n' '{"project":"probe"}'
         exit 0
@@ -56,6 +60,11 @@ if [[ "${1-} ${2-}" == "daemon stop" && -n "${CBM_BENCH_PROBE_STOP_REFUSED-}" ]]
     exit 1
 fi
 [[ "${1-} ${2-}" == "daemon status" ]] && exit 1
+if [[ $# -eq 0 && -n "${CBM_BENCH_GRAPH_LOG-}" ]]; then
+    IFS= read -r request || exit 1
+    printf '%s\n' "$request" >> "$CBM_BENCH_GRAPH_LOG"
+    printf '%s\n' '{"result":{"content":[{"text":"{\"total\":1}"}]}}'
+fi
 exit 0
 EOF
 chmod +x "$ENV_PROBE"
@@ -292,5 +301,26 @@ if payload.get("repo_path") != expected:
 PY
     ;;
 esac
+
+GRAPH_LOG="$WORKDIR/graph-requests.log"
+GRAPH_ENV_LOG="$WORKDIR/graph-environment.log"
+CBM_CACHE_DIR="$CALLER_CACHE" \
+CBM_RUNTIME_DIR="$CALLER_RUNTIME" \
+CBM_BENCH_ENV_PROBE="$GRAPH_ENV_LOG" \
+CBM_BENCH_GRAPH_LOG="$GRAPH_LOG" \
+CBM_BENCH_PROBE_PROJECT_JSON='{"project":"repo \"notes\" \\ draft"}' \
+    "$ROOT/scripts/benchmark-search-graph.sh" "$ENV_PROBE" "$REPO" \
+    > "$WORKDIR/graph.out" 2>&1 || fail "benchmark-search-graph rejected a valid project name"
+assert_isolated "benchmark-search-graph (JSON project)" "$GRAPH_ENV_LOG"
+python3 - "$GRAPH_LOG" <<'PY' || fail "graph benchmark changed the project name in its requests"
+import json
+import sys
+
+with open(sys.argv[1], encoding='utf-8') as requests:
+    calls = [json.loads(line)['params'] for line in requests]
+assert len(calls) == 8, calls
+assert all(call['name'] == 'search_graph' for call in calls), calls
+assert all(call['arguments']['project'] == 'repo "notes" \\ draft' for call in calls), calls
+PY
 
 echo "PASS: benchmark harnesses isolate their daemon runtime and cache from the caller"
