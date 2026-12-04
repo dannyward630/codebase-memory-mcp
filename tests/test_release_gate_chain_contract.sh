@@ -305,6 +305,16 @@ for token in ("if: ${{ inputs.use_release_artifacts }}",
 # publish rejected candidates. Download canonical release containers by their
 # historical name, and preserve only the small selection evidence separately.
 draft_body = blocks.get("release-draft", "")
+tag_guard = "scripts/ci/prepare-release-draft.sh"
+release_action = "uses: softprops/action-gh-release@"
+if (tag_guard not in draft_body or release_action not in draft_body or
+        draft_body.index(tag_guard) > draft_body.index(release_action)):
+    failures.append("release-draft: bind the release tag and check draft status before uploading")
+if "push origin" in draft_body or "--cleanup-tag" in draft_body:
+    failures.append("release-draft: delegate version tag handling to the non-force draft helper")
+if "group: release-${{ inputs.version }}" not in text or "cancel-in-progress: false" not in text:
+    failures.append("release: serialize runs targeting the same version")
+
 if "pattern: binaries-*" not in draft_body:
     failures.append(
         "release-draft: canonical container download must be narrowed to binaries-*")
