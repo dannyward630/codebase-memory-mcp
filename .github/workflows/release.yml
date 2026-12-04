@@ -567,7 +567,44 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  # ── 8a. Publish package wrappers (npm + PyPI) ────────────────
+  # ── 8a. Pack the npm wrapper without publishing permissions ──
+  prepare-npm:
+    needs: [prepare-publication]
+    if: ${{ !cancelled() && !failure() && needs.prepare-publication.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+
+      - name: Pack the versioned npm wrapper
+        working-directory: pkg/npm
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          V="${RELEASE_VERSION#v}"
+          jq --arg v "$V" '.version = $v' package.json > package.tmp
+          mv package.tmp package.json
+          mkdir -p "$RUNNER_TEMP/npm-wrapper"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/npm-wrapper"
+          test -s "$RUNNER_TEMP/npm-wrapper/codebase-memory-mcp-$V.tgz"
+
+      - name: Preserve the npm tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-wrapper
+          path: ${{ runner.temp }}/npm-wrapper/*.tgz
+          if-no-files-found: error
+          overwrite: true
+
+  # ── 8b. Publish package wrappers (npm + PyPI) ────────────────
   # Wrappers in pkg/npm and pkg/pypi download the released binary at
   # install time, so they only need a version bump (already in the repo
   # at this point) — no per-release sha256 substitution.
@@ -575,8 +612,8 @@ jobs:
   # Runs against the verified draft. Failed uploads leave the binary
   # release in draft, and individual registry uploads can be retried.
   publish-registries:
-    needs: [prepare-publication]
-    if: ${{ !cancelled() && !failure() && needs.prepare-publication.result == 'success' }}
+    needs: [prepare-publication, prepare-npm]
+    if: ${{ !cancelled() && !failure() && needs.prepare-publication.result == 'success' && needs.prepare-npm.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -592,17 +629,19 @@ jobs:
       # over an existing version. Inject the dispatch input so a forgotten
       # manual bump can never fail the pipeline again. (server.json needs
       # no injection: publish-mcp-registry syncs it from pkg/npm.)
-      - name: Sync packaging versions to the release version
+      - name: Sync the PyPI version to the release version
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
           V="${RELEASE_VERSION#v}"
-          jq --arg v "$V" '.version = $v' pkg/npm/package.json > pkg/npm/package.tmp
-          mv pkg/npm/package.tmp pkg/npm/package.json
           sed -i "s/^version = \".*\"/version = \"$V\"/" pkg/pypi/pyproject.toml
-          grep -q "\"version\": \"$V\"" pkg/npm/package.json
           grep -q "^version = \"$V\"" pkg/pypi/pyproject.toml
-          echo "packaging synced to $V"
+
+      - name: Fetch the same-run npm tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-wrapper
+          path: ${{ runner.temp }}/npm-wrapper
 
       # Finish the Python build and metadata checks before any registry upload.
       - name: Setup Python
@@ -636,7 +675,6 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       - name: Publish to npm
-        working-directory: pkg/npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           RELEASE_VERSION: ${{ inputs.version }}
@@ -649,14 +687,18 @@ jobs:
         # step died) can never republish — it 403s on its own earlier
         # success and the release wedges in draft forever. If the exact
         # version already exists on the registry, publishing is DONE; skip.
+        # npm may run prepare for a directory even with --ignore-scripts.
+        # Publish the tarball to keep packaging away from registry credentials.
         run: |
           V="${RELEASE_VERSION#v}"
+          TARBALL="$RUNNER_TEMP/npm-wrapper/codebase-memory-mcp-$V.tgz"
+          test -s "$TARBALL"
           if npm view "codebase-memory-mcp@$V" version >/dev/null 2>&1; then
             echo "npm already has codebase-memory-mcp@$V — skipping publish (idempotent re-run)"
           elif [[ "$RELEASE_VERSION" == *-* ]]; then
-            npm publish --access public --provenance --tag next
+            npm publish "$TARBALL" --ignore-scripts --access public --provenance --tag next
           else
-            npm publish --access public --provenance
+            npm publish "$TARBALL" --ignore-scripts --access public --provenance
           fi
           # `next` is "the newest you can opt into": once a stable release
           # exists, an older RC must not stay behind it (0.9.1-rc.1 did until
@@ -676,7 +718,7 @@ jobs:
         run: |
           "$RUNNER_TEMP/pypi-publish/bin/python" -m twine upload --non-interactive --skip-existing dist/*
 
-  # ── 8b. Publish server.json to the official MCP Registry ──────
+  # ── 8c. Publish server.json to the official MCP Registry ──────
   # Runs after npm + PyPI so the registry can verify package ownership
   # (npm: `mcpName` field in package.json; PyPI: `mcp-name:` marker in
   # the package README). Authenticates with GitHub Actions OIDC — no

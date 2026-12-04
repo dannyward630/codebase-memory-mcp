@@ -393,7 +393,8 @@ if "name: virustotal-evidence-release-${{ github.run_id }}-attempt-${{ github.ru
 
 for job, dependencies in (
     ("prepare-publication", ("verify",)),
-    ("publish-registries", ("prepare-publication",)),
+    ("prepare-npm", ("prepare-publication",)),
+    ("publish-registries", ("prepare-publication", "prepare-npm")),
     ("publish-final", ("prepare-publication", "publish-registries")),
 ):
     if needs(job) != "[" + ", ".join(dependencies) + "]":
@@ -402,9 +403,19 @@ for job, dependencies in (
         if f"&& needs.{dependency}.result == 'success'" not in cond(job):
             failures.append(f"{job}: must require {dependency} to succeed")
 
+pack_body = blocks.get("prepare-npm", "")
+if not re.search(r"^    permissions:\n      contents: read\n    steps:", pack_body, re.M):
+    failures.append("prepare-npm: package building must have read-only permissions")
+for token in ("npm pack --ignore-scripts", "name: npm-wrapper", "if-no-files-found: error"):
+    if token not in pack_body:
+        failures.append(f"prepare-npm: missing tarball handoff step: {token}")
+if "secrets." in pack_body:
+    failures.append("prepare-npm: package building must not receive secrets")
+
 registry_body = blocks.get("publish-registries", "")
 registry_steps = (
-    "Sync packaging versions to the release version",
+    "Sync the PyPI version to the release version",
+    "name: npm-wrapper",
     "- name: Build PyPI distribution",
     "-m twine check dist/*",
     "- name: Publish to npm",
@@ -413,6 +424,11 @@ registry_steps = (
 positions = [registry_body.find(step) for step in registry_steps]
 if -1 in positions or positions != sorted(positions):
     failures.append("publish-registries: build and validate the PyPI package before uploading to either registry")
+
+npm_uploads = re.findall(r"^\s+npm publish ([^\n]+)$", registry_body, re.M)
+if not npm_uploads or any(not {'"$TARBALL"', "--ignore-scripts"} <= set(args.split())
+                          for args in npm_uploads):
+    failures.append("publish-registries: npm uploads must use the prepacked tarball and disable lifecycle scripts")
 
 for job, steps in (
     ("prepare-publication", ("name: release-asset-checksums",
