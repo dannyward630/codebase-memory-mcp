@@ -336,29 +336,32 @@ for token in ("--pattern 'release-selection.tsv'",
 # install.ps1, LICENSE, THIRD_PARTY_NOTICES.md, the MCPB manifest.json and the
 # unpacked UI assets. Those are the bytes users pipe into a shell, and dropping
 # them would narrow the promise made in README.md and SECURITY.md.
-#
-# Re-submitting the selected executables alongside them is close to free:
-# VirusTotal is content-addressed and returns the analysis it already holds for
-# identical bytes.
 for token in ("crazy-max/ghaction-virustotal", "scripts/ci/check-virustotal.sh",
-              "scripts/ci/publish-vt-evidence.sh", "files: binaries/objects/*"):
+              "files: binaries/objects/*"):
     if token not in verify_body:
         failures.append(
             f"release verify: full-surface VirusTotal pass is missing: {token}")
+prepare_body = blocks.get("prepare-publication", "")
 for token in ("release-candidates.tsv", "virustotal-candidate-results.tsv",
               "release-selection.tsv", "scripts/ci/append-vt-notes.sh"):
-    if token not in verify_body:
+    if token not in prepare_body:
         failures.append(
-            f"release verify: existing candidate evidence is not reused: {token}")
+            f"prepare-publication: existing candidate evidence is not reused: {token}")
 
-evidence_manifest_steps = (
-    "VT_ASSET_CHECKSUMS_PATH:",
-    "scripts/ci/publish-vt-evidence.sh",
-    "name: vt-asset-checksums",
+if not re.search(r"^    permissions:\n      contents: read\n    steps:", verify_body, re.M):
+    failures.append("release verify: scanner job must have read-only contents permissions")
+for token in ("scripts/ci/publish-vt-evidence.sh", "scripts/ci/append-vt-notes.sh"):
+    if token in verify_body:
+        failures.append(f"release verify: draft edits must run outside the scanner job: {token}")
+
+evidence_handoff = (
+    "scripts/ci/check-virustotal.sh",
+    "Stage verified scan evidence for publication",
+    "name: verified-scan-evidence",
 )
-positions = [verify_body.find(step) for step in evidence_manifest_steps]
+positions = [verify_body.find(step) for step in evidence_handoff]
 if -1 in positions or positions != sorted(positions):
-    failures.append("release verify: preserve the digest manifest for public scan evidence")
+    failures.append("release verify: preserve scan evidence after the scan gate succeeds")
 
 draft_checks = (
     "name: release-checksums",
@@ -393,10 +396,14 @@ for job, dependencies in (
 
 for job, steps in (
     ("prepare-publication", ("name: release-asset-checksums",
-                             "name: vt-asset-checksums",
+                             "name: verified-scan-evidence",
+                             "VT_ASSET_CHECKSUMS_PATH:",
+                             "scripts/ci/publish-vt-evidence.sh",
+                             "scripts/ci/append-vt-notes.sh",
                              "scripts/ci/publish-legacy-aliases.sh",
                              "scripts/ci/verify-draft-release-assets.sh",
-                             "/vt-asset-checksums.txt\"")),
+                             "/vt-asset-checksums.txt\"",
+                             "name: vt-asset-checksums")),
     ("publish-final", ("name: release-asset-checksums",
                        "name: vt-asset-checksums",
                        "scripts/ci/verify-draft-release-assets.sh",
