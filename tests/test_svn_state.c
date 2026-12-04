@@ -575,6 +575,47 @@ TEST(walk_skips_file_measured_over_the_size_cap) {
 }
 
 static char g_grow_root[1024];
+static char g_shrink_root[1024];
+static bool g_file_shrank;
+
+static void shrink_after_measure(const char *relative_path) {
+    char path[2048];
+    snprintf(path, sizeof(path), "%s/%s", g_shrink_root, relative_path);
+    g_file_shrank = th_write_file(path, "int s;\n") == 0;
+}
+
+TEST(walk_retries_file_that_shrinks_after_measurement) {
+    wc_fixture_t fixture;
+    ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_shrink"));
+    ASSERT_TRUE(wc_write(&fixture, "source.c", "int source = 1234;\n"));
+    char source[2048];
+    wc_path(&fixture, "source.c", source, sizeof(source));
+    svn_entry_t entries[] = {{source, "modified"}};
+    cbm_svn_observation_t observation = {0};
+    ASSERT_EQ(parse_entries(fixture.root, fixture.xml, entries, 1, &observation), CBM_SVN_PROBE_OK);
+    cbm_svn_observation_t previous = observation;
+
+    snprintf(g_shrink_root, sizeof(g_shrink_root), "%s", fixture.root);
+    g_file_shrank = false;
+    cbm_svn_test_set_after_measure_hook(shrink_after_measure);
+    cbm_svn_probe_result_t result =
+        parse_entries(fixture.root, fixture.xml, entries, 1, &observation);
+    cbm_svn_test_set_after_measure_hook(NULL);
+    cbm_svn_observation_t retried = {0};
+    cbm_svn_probe_result_t retry_result =
+        parse_entries(fixture.root, fixture.xml, entries, 1, &retried);
+    th_cleanup(fixture.base);
+
+    ASSERT_TRUE(g_file_shrank);
+    ASSERT_EQ(result, CBM_SVN_PROBE_UNCERTAIN);
+    ASSERT_EQ(observation.bytes_hashed, previous.bytes_hashed);
+    ASSERT_TRUE(observation.content_signature == previous.content_signature);
+    ASSERT_EQ(retry_result, CBM_SVN_PROBE_OK);
+    ASSERT_EQ(retried.candidate_count, 1);
+    ASSERT_EQ(retried.bytes_hashed, sizeof("int s;\n") - 1);
+    ASSERT_NEQ(retried.content_signature, previous.content_signature);
+    PASS();
+}
 
 /* Runs after the file was opened and measured under the cap: make it larger
  * than the cap before a single byte is read. */
@@ -921,6 +962,7 @@ SUITE(svn_state) {
     RUN_TEST(walk_accepts_backslash_in_posix_names);
 #endif
     RUN_TEST(walk_skips_file_measured_over_the_size_cap);
+    RUN_TEST(walk_retries_file_that_shrinks_after_measurement);
     RUN_TEST(walk_caps_the_bytes_actually_read);
     RUN_TEST(client_init_refuses_svn_in_the_current_directory);
     RUN_TEST(client_init_refuses_svn_under_the_watched_root);

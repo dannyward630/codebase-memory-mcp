@@ -1018,6 +1018,11 @@ static int hash_open_file(svn_walk_t *walk, svn_node_t *node, const char *relati
         }
         file_hash = hash_fold(file_hash, walk->buffer, (size_t)got);
     }
+    /* The open file changed size during the observation. A later scan can
+     * retry it once the writer has finished. */
+    if (total != (uint64_t)node->size) {
+        return -1;
+    }
     walk->xor_value ^= hash_mix(file_hash);
     walk->sum_value += file_hash * SVN_FNV_PRIME;
     walk->bytes_hashed += total;
