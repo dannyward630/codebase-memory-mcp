@@ -394,6 +394,18 @@ for job, dependencies in (
         if f"&& needs.{dependency}.result == 'success'" not in cond(job):
             failures.append(f"{job}: must require {dependency} to succeed")
 
+registry_body = blocks.get("publish-registries", "")
+registry_steps = (
+    "Sync packaging versions to the release version",
+    "- name: Build PyPI distribution",
+    "-m twine check dist/*",
+    "- name: Publish to npm",
+    "- name: Publish to PyPI",
+)
+positions = [registry_body.find(step) for step in registry_steps]
+if -1 in positions or positions != sorted(positions):
+    failures.append("publish-registries: build and validate the PyPI package before uploading to either registry")
+
 for job, steps in (
     ("prepare-publication", ("name: release-asset-checksums",
                              "name: verified-scan-evidence",

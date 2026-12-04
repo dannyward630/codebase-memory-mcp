@@ -599,6 +599,30 @@ jobs:
           grep -q "^version = \"$V\"" pkg/pypi/pyproject.toml
           echo "packaging synced to $V"
 
+      # Finish the Python build and metadata checks before any registry upload.
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Build PyPI distribution
+        working-directory: pkg/pypi
+        run: |
+          # Every byte of the publish toolchain is bound by hash: version pins
+          # alone still let a compromised index serve different content, and a
+          # bare `pip install` resolves the whole transitive graph at run time
+          # (OSSF Scorecard pinned-dependencies). requirements-publish.txt is
+          # generated on a linux/amd64 python:3.12 image — see its header for
+          # the exact regeneration command.
+          #
+          # Install the backend into the same clean environment as the frontend
+          # so build does not resolve a second, unhashed dependency set.
+          python -m venv "$RUNNER_TEMP/pypi-publish"
+          publish_python="$RUNNER_TEMP/pypi-publish/bin/python"
+          "$publish_python" -m pip install --require-hashes --only-binary=:all: -r requirements-publish.txt
+          PIP_NO_INDEX=1 "$publish_python" -m build --no-isolation
+          "$publish_python" -m twine check dist/*
+
       # ── npm ──────────────────────────────────────────────────
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -635,30 +659,6 @@ jobs:
           if [[ "$RELEASE_VERSION" != *-* ]]; then
             npm dist-tag add "codebase-memory-mcp@$V" next
           fi
-
-      # ── PyPI ─────────────────────────────────────────────────
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-
-      - name: Build PyPI distribution
-        working-directory: pkg/pypi
-        run: |
-          # Every byte of the publish toolchain is bound by hash: version pins
-          # alone still let a compromised index serve different content, and a
-          # bare `pip install` resolves the whole transitive graph at run time
-          # (OSSF Scorecard pinned-dependencies). requirements-publish.txt is
-          # generated on a linux/amd64 python:3.12 image — see its header for
-          # the exact regeneration command.
-          #
-          # Install the backend into the same clean environment as the frontend
-          # so build does not resolve a second, unhashed dependency set.
-          python -m venv "$RUNNER_TEMP/pypi-publish"
-          publish_python="$RUNNER_TEMP/pypi-publish/bin/python"
-          "$publish_python" -m pip install --require-hashes --only-binary=:all: -r requirements-publish.txt
-          PIP_NO_INDEX=1 "$publish_python" -m build --no-isolation
-          "$publish_python" -m twine check dist/*
 
       - name: Publish to PyPI
         working-directory: pkg/pypi
