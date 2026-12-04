@@ -14,24 +14,10 @@ Indexing, graph queries, semantic search, and MCP tool handling run locally. The
 MCP server does not upload source code, repository paths, graph indexes, query
 contents, environment variables, usage metrics, or telemetry.
 
-The MCP server has one best-effort external runtime check: after MCP
-`initialize`, it starts a background update-check thread that requests release
-metadata from
-`https://api.github.com/repos/DeusData/codebase-memory-mcp/releases/latest`.
-That request is used only to show an update notice when a newer release exists.
-It sends no project data; only standard HTTPS metadata, such as the destination
-host and the normal `curl` request headers, are visible to GitHub and the
-network path.
-
-The update check is non-blocking for MCP startup and tool calls. If the machine
-is offline, DNS fails, GitHub is unreachable, or `curl` exits with an error, the
-check is ignored. The request is also bounded with `curl --max-time 5`; a
-process shutting down immediately while the check is still running may wait for
-that bounded background thread to finish.
-
-Explicit install, package-manager, and `codebase-memory-mcp update` flows are
-separate user-initiated network operations that download release assets and
-checksums from GitHub.
+MCP startup and tool calls do not check GitHub for updates.
+The `codebase-memory-mcp update` command prints instructions for updating your
+installation. Running the installer or updating through your package manager
+can make network requests to fetch release or package files.
 
 ## Help Us Stay Secure
 
