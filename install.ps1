@@ -7,6 +7,12 @@
 
 $ErrorActionPreference = "Stop"
 
+# Load the installer commands from this host, even when its parent passes a
+# module path from a different PowerShell installation.
+foreach ($moduleName in @('Microsoft.PowerShell.Security', 'Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Archive')) {
+    Import-Module -Name (Join-Path $PSHOME "Modules/$moduleName/$moduleName.psd1")
+}
+
 # Enforce TLS 1.2+ (older PowerShell defaults to TLS 1.0 which GitHub rejects).
 #
 # TLS 1.3 is added ONLY where schannel can actually negotiate it: Windows 11 and
@@ -266,7 +272,7 @@ try {
     $stagingAcl.SetOwner($stagingOwner)
     $stagingAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
         $stagingOwner, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-    Set-Acl -Path $TmpDir -AclObject $stagingAcl -ErrorAction Stop
+    Microsoft.PowerShell.Security\Set-Acl -LiteralPath $TmpDir -AclObject $stagingAcl -ErrorAction Stop
 } catch {
     Write-Host "note: could not harden the staging directory ACL: $($_.Exception.Message)"
 }
@@ -305,7 +311,7 @@ try {
         }
         $expected = $digest
     }
-    $actual = (Get-FileHash -Path "$TmpDir\$Archive" -Algorithm SHA256).Hash.ToLower()
+    $actual = (Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath "$TmpDir\$Archive" -Algorithm SHA256).Hash.ToLower()
     if ($expected -ne $actual) {
         throw "CHECKSUM MISMATCH (expected $expected, actual $actual)"
     }
@@ -399,7 +405,7 @@ try {
 # and macOS; this script is what replaces it, because a running executable
 # cannot replace itself on Windows. Re-running this script IS the update.
 Write-Host "Extracting..."
-Expand-Archive -Path "$TmpDir\$Archive" -DestinationPath $TmpDir -Force
+Microsoft.PowerShell.Archive\Expand-Archive -LiteralPath "$TmpDir\$Archive" -DestinationPath $TmpDir -Force
 
 $DownloadedBinary = Join-Path $TmpDir $BinName
 if (-not (Test-Path -LiteralPath $DownloadedBinary -PathType Leaf)) {

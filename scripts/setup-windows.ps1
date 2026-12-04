@@ -335,7 +335,9 @@ if ($FromSource) {
         $stageAcl.SetOwner($stageOwner)
         $stageAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
             $stageOwner, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-        Set-Acl -Path $stageDir -AclObject $stageAcl -ErrorAction Stop
+        $securityModule = Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1'
+        Import-Module -Name $securityModule
+        Microsoft.PowerShell.Security\Set-Acl -LiteralPath $stageDir -AclObject $stageAcl -ErrorAction Stop
     } catch {
         Write-Host "  note: could not harden the staging directory ACL: $($_.Exception.Message)"
     }
@@ -355,8 +357,18 @@ if ($FromSource) {
         # settings do not leak into this session. The pre-seeded exit code
         # keeps a child that fails to start from reading as success.
         $hostExe = (Get-Process -Id $PID).Path
+        # PowerShell 7's -File splits --dir=VALUE at a drive-letter colon.
+        # Encode the paths as data so the child can pass the original values.
+        $pathBytes = [Text.Encoding]::Unicode.GetBytes($installer + [char]0 + $InstallDir)
+        $encodedPaths = [Convert]::ToBase64String($pathBytes)
+        $installerCommand = @"
+`$paths = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('$encodedPaths')).Split([char]0)
+& `$paths[0] ('--dir=' + `$paths[1]) '--skip-config'
+exit `$LASTEXITCODE
+"@
+        $encodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($installerCommand))
         $global:LASTEXITCODE = 1
-        & $hostExe -NoProfile -ExecutionPolicy Bypass -File $installer "--dir=$InstallDir" --skip-config
+        & $hostExe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $encodedCommand
         if ($LASTEXITCODE -ne 0) {
             throw "install.ps1 exited with $LASTEXITCODE"
         }
