@@ -253,11 +253,15 @@ jobs:
       # publish-mcp-registry reads the *.mcpb sha256 lines from here — a
       # same-run workflow artifact, not a draft-release download, so that
       # job keeps contents: read and no gh dependency.
+      # Keep the name stable for downstream-only retries. Rerunning this
+      # producer refreshes the manifest from the current packaged files.
       - name: Preserve checksums for the registry job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-checksums
           path: checksums.txt
+          if-no-files-found: error
+          overwrite: true
 
       # SBOM content lives in the canonical scripts/ci entry, not inline YAML
       # (venue-parity contract): vendored versions are reviewable there.
@@ -307,6 +311,7 @@ jobs:
           name: release-asset-checksums
           path: release-asset-checksums.txt
           if-no-files-found: error
+          overwrite: true
 
       - name: Delete existing release
         if: ${{ inputs.replace }}
@@ -467,7 +472,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: virustotal-evidence-release-${{ github.run_id }}
+          name: virustotal-evidence-release-${{ github.run_id }}-attempt-${{ github.run_attempt }}
           path: |
             binaries/associations.tsv
             binaries/scan-set.tsv

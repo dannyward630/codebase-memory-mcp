@@ -383,6 +383,14 @@ positions = [draft_body.find(token) for token in asset_manifest_steps]
 if -1 in positions or positions != sorted(positions):
     failures.append("release-draft: record and preserve the complete asset manifest after signing")
 
+for name in ("release-checksums", "release-asset-checksums"):
+    upload = re.search(rf"^          name: {name}\n((?: {{10}}[^\n]+\n)+)", draft_body, re.M)
+    if not upload or not all(flag in upload.group(1) for flag in
+                             ("if-no-files-found: error", "overwrite: true")):
+        failures.append(f"release-draft: {name} must be required and refreshable on retry")
+if "name: virustotal-evidence-release-${{ github.run_id }}-attempt-${{ github.run_attempt }}" not in verify_body:
+    failures.append("release verify: keep scan diagnostics separate for each retry")
+
 for job, dependencies in (
     ("prepare-publication", ("verify",)),
     ("publish-registries", ("prepare-publication",)),
