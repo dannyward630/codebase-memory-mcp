@@ -262,9 +262,7 @@ $TmpDir = New-CbmExclusiveTempDirectory -ParentDirectory ([System.IO.Path]::GetT
 # and nothing is written into it until the download below, so the window is not
 # usefully attackable.
 #
-# Best-effort: a filesystem that cannot carry a DACL must not fail the install.
-# If this does not take, the binary's own validation still refuses to proceed,
-# which is the honest outcome rather than a silent downgrade.
+# A directory that cannot be protected must not receive executable downloads.
 try {
     $stagingAcl = New-Object System.Security.AccessControl.DirectorySecurity
     $stagingAcl.SetAccessRuleProtection($true, $false)
@@ -274,7 +272,9 @@ try {
         $stagingOwner, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
     Microsoft.PowerShell.Security\Set-Acl -LiteralPath $TmpDir -AclObject $stagingAcl -ErrorAction Stop
 } catch {
-    Write-Host "note: could not harden the staging directory ACL: $($_.Exception.Message)"
+    Write-Host "error: could not protect the installer staging directory ACL: $($_.Exception.Message)" -ForegroundColor Red
+    try { [IO.Directory]::Delete($TmpDir) } catch { Write-Host "Could not remove staging directory $TmpDir" }
+    exit 1
 }
 
 Write-Host "Downloading $Archive..."

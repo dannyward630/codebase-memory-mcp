@@ -320,9 +320,7 @@ if ($FromSource) {
     }
     [Net.ServicePointManager]::SecurityProtocol = $protocols
 
-    # A fresh staging directory of its own with an owner-only DACL, the
-    # way install.ps1 stages its own download. The ACL is best effort: a
-    # filesystem that cannot carry one must not fail the install.
+    # Require a fresh owner-only staging directory before downloading code.
     # Reserve an unpredictable name without reusing an existing path.
     $stageDir = Join-Path ([System.IO.Path]::GetTempPath()) (
         "cbm-setup-" + [guid]::NewGuid().ToString("N")
@@ -339,7 +337,9 @@ if ($FromSource) {
         Import-Module -Name $securityModule
         Microsoft.PowerShell.Security\Set-Acl -LiteralPath $stageDir -AclObject $stageAcl -ErrorAction Stop
     } catch {
-        Write-Host "  note: could not harden the staging directory ACL: $($_.Exception.Message)"
+        Write-Fail "Could not protect the setup staging directory ACL: $($_.Exception.Message)"
+        try { [IO.Directory]::Delete($stageDir) } catch { Write-Warn "Could not remove staging directory $stageDir" }
+        exit 1
     }
 
     $installer = Join-Path $stageDir "install.ps1"
