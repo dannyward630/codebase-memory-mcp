@@ -450,9 +450,10 @@ for job, steps in (
                              "name: vt-asset-checksums")),
     ("publish-final", ("name: release-asset-checksums",
                        "name: vt-asset-checksums",
-                       "scripts/ci/verify-draft-release-assets.sh",
+                       "release_id=$(bash scripts/ci/verify-draft-release-assets.sh",
                        "/vt-asset-checksums.txt\"",
-                       "gh release edit")),
+                       'gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id"',
+                       "--field draft=false")),
 ):
     body = blocks.get(job, "")
     positions = [body.find(step) for step in steps]

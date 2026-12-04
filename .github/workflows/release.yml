@@ -549,7 +549,7 @@ jobs:
         run: |
           bash scripts/ci/verify-draft-release-assets.sh "$VERSION" "$GITHUB_REPOSITORY" \
             "$RUNNER_TEMP/verified-release-assets/release-asset-checksums.txt" \
-            "$RUNNER_TEMP/verified-release-assets/vt-asset-checksums.txt"
+            "$RUNNER_TEMP/verified-release-assets/vt-asset-checksums.txt" >/dev/null
 
       - name: Preserve the verified VirusTotal release asset manifest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -862,10 +862,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
-          bash scripts/ci/verify-draft-release-assets.sh "$VERSION" "$GITHUB_REPOSITORY" \
+          release_id=$(bash scripts/ci/verify-draft-release-assets.sh "$VERSION" "$GITHUB_REPOSITORY" \
             "$RUNNER_TEMP/verified-release-assets/release-asset-checksums.txt" \
-            "$RUNNER_TEMP/verified-release-assets/vt-asset-checksums.txt"
-          gh release edit "$VERSION" --draft=false --repo "$GITHUB_REPOSITORY"
+            "$RUNNER_TEMP/verified-release-assets/vt-asset-checksums.txt")
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id" \
+            --field draft=false --silent
 
   # The nested module's pkg/go/v* tag makes the version discoverable by
   # go install. Its wrapper downloads assets from the public GitHub release.
