@@ -174,6 +174,36 @@ TEST(parse_content_edit_changes_content_not_semantic_signature) {
     PASS();
 }
 
+TEST(parse_hashes_utf8_path_in_crlf_status) {
+    wc_fixture_t fixture;
+    const char *filename = "-caf\xc3\xa9@part.c";
+    const char *contents = "int value;\n";
+    ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_utf8"));
+    ASSERT_TRUE(wc_write(&fixture, filename, contents));
+    char source[2048];
+    wc_path(&fixture, filename, source, sizeof(source));
+    svn_entry_t entries[] = {{source, "modified"}};
+
+    cbm_svn_observation_t absolute = {0};
+    ASSERT_EQ(parse_entries(fixture.root, fixture.xml, entries, 1, &absolute), CBM_SVN_PROBE_OK);
+    const char *relative_xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n"
+                               "<status><target path=\".\">\r\n"
+                               "<entry path=\"-caf&#233;@part.c\">\r\n"
+                               "<wc-status item=\"modified\" props=\"none\" revision=\"3\"/>\r\n"
+                               "</entry></target></status>\r\n";
+    cbm_svn_observation_t relative = {0};
+    cbm_svn_probe_result_t result = parse_xml(fixture.root, fixture.xml, relative_xml, &relative);
+    th_cleanup(fixture.base);
+
+    ASSERT_EQ(result, CBM_SVN_PROBE_OK);
+    ASSERT_TRUE(relative.has_local_changes);
+    ASSERT_EQ(relative.candidate_count, 1);
+    ASSERT_EQ(relative.bytes_hashed, strlen(contents));
+    ASSERT_EQ(relative.semantic_signature, absolute.semantic_signature);
+    ASSERT_EQ(relative.content_signature, absolute.content_signature);
+    PASS();
+}
+
 TEST(parse_rejects_declarations_and_truncated_documents) {
     wc_fixture_t fixture;
     ASSERT_TRUE(wc_fixture_init(&fixture, "cbm_svn_xml"));
@@ -811,6 +841,7 @@ TEST(format_path_arg_matches_the_client_runtime) {
 
 SUITE(svn_state) {
     RUN_TEST(parse_content_edit_changes_content_not_semantic_signature);
+    RUN_TEST(parse_hashes_utf8_path_in_crlf_status);
     RUN_TEST(parse_rejects_declarations_and_truncated_documents);
     RUN_TEST(parse_clean_props_and_externals_are_not_local_changes);
     RUN_TEST(parse_reads_svn_1_14_layout_with_nested_commit_and_lock);
