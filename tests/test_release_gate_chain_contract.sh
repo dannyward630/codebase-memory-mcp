@@ -393,9 +393,10 @@ if "name: virustotal-evidence-release-${{ github.run_id }}-attempt-${{ github.ru
 
 for job, dependencies in (
     ("prepare-publication", ("verify",)),
-    ("prepare-npm", ("prepare-publication",)),
-    ("publish-registries", ("prepare-publication", "prepare-npm")),
-    ("publish-final", ("prepare-publication", "publish-registries")),
+    ("prepare-registries", ("prepare-publication",)),
+    ("publish-npm", ("prepare-registries",)),
+    ("publish-pypi", ("prepare-registries", "publish-npm")),
+    ("publish-final", ("prepare-publication", "publish-pypi")),
 ):
     if needs(job) != "[" + ", ".join(dependencies) + "]":
         failures.append(f"{job}: must depend on {', '.join(dependencies)}")
@@ -403,34 +404,31 @@ for job, dependencies in (
         if f"&& needs.{dependency}.result == 'success'" not in cond(job):
             failures.append(f"{job}: must require {dependency} to succeed")
 
-pack_body = blocks.get("prepare-npm", "")
-if not re.search(r"^    permissions:\n      contents: read\n    steps:", pack_body, re.M):
-    failures.append("prepare-npm: package building must have read-only permissions")
-for token in ("npm pack --ignore-scripts", "name: npm-wrapper", "if-no-files-found: error"):
-    if token not in pack_body:
-        failures.append(f"prepare-npm: missing tarball handoff step: {token}")
-if "secrets." in pack_body:
-    failures.append("prepare-npm: package building must not receive secrets")
+registry_prep = blocks.get("prepare-registries", "")
+npm_publish = blocks.get("publish-npm", "")
+pypi_publish = blocks.get("publish-pypi", "")
+for job, body in (("prepare-registries", registry_prep), ("publish-pypi", pypi_publish)):
+    if not re.search(r"^    permissions:\n      contents: read\n    steps:", body, re.M):
+        failures.append(f"{job}: must have read-only GitHub permissions")
+if "secrets." in registry_prep or "secrets.PYPI_TOKEN" in npm_publish or "secrets.NPM_TOKEN" in pypi_publish:
+    failures.append("registry jobs: only the intended upload job can receive each registry secret")
+if "name: npm-wrapper" not in npm_publish or "name: pypi-wrapper" not in pypi_publish:
+    failures.append("registry jobs: both publishers must consume the same-run package artifacts")
+if "-m build" in npm_publish or "-m build" in pypi_publish:
+    failures.append("registry jobs: build PyPI distributions only in the preparation job")
 
-registry_body = blocks.get("publish-registries", "")
-registry_steps = (
-    "Sync the PyPI version to the release version",
-    "name: npm-wrapper",
-    "- name: Build PyPI distribution",
-    "-m twine check dist/*",
-    "- name: Publish to npm",
-    "- name: Publish to PyPI",
-)
-positions = [registry_body.find(step) for step in registry_steps]
-if -1 in positions or positions != sorted(positions):
-    failures.append("publish-registries: build and validate the PyPI package before uploading to either registry")
-
-npm_uploads = re.findall(r"^\s+npm publish ([^\n]+)$", registry_body, re.M)
+npm_uploads = re.findall(r"^\s+npm publish ([^\n]+)$", npm_publish, re.M)
 if not npm_uploads or any(not {'"$TARBALL"', "--ignore-scripts"} <= set(args.split())
                           for args in npm_uploads):
-    failures.append("publish-registries: npm uploads must use the prepacked tarball and disable lifecycle scripts")
+    failures.append("publish-npm: uploads must use the prepacked tarball and disable lifecycle scripts")
 
 for job, steps in (
+    ("prepare-registries", ("npm pack --ignore-scripts",
+                            "name: npm-wrapper",
+                            "Sync the PyPI version to the release version",
+                            "-m build --no-isolation",
+                            "-m twine check dist/*",
+                            "name: pypi-wrapper")),
     ("prepare-publication", ("name: release-asset-checksums",
                              "name: verified-scan-evidence",
                              "VT_ASSET_CHECKSUMS_PATH:",

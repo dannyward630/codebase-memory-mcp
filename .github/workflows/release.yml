@@ -567,8 +567,8 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  # ── 8a. Pack the npm wrapper without publishing permissions ──
-  prepare-npm:
+  # ── 8a. Build package wrappers without publishing permissions ──
+  prepare-registries:
     needs: [prepare-publication]
     if: ${{ !cancelled() && !failure() && needs.prepare-publication.result == 'success' }}
     runs-on: ubuntu-latest
@@ -604,31 +604,6 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  # ── 8b. Publish package wrappers (npm + PyPI) ────────────────
-  # Wrappers in pkg/npm and pkg/pypi download the released binary at
-  # install time, so they only need a version bump (already in the repo
-  # at this point) — no per-release sha256 substitution.
-  #
-  # Runs against the verified draft. Failed uploads leave the binary
-  # release in draft, and individual registry uploads can be retried.
-  publish-registries:
-    needs: [prepare-publication, prepare-npm]
-    if: ${{ !cancelled() && !failure() && needs.prepare-publication.result == 'success' && needs.prepare-npm.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write   # for npm provenance
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # The packaged versions MUST match the dispatched release version —
-      # the 0.8.0 release failed here because pkg/npm still carried the
-      # previous release's hand-pinned version and npm refuses to publish
-      # over an existing version. Inject the dispatch input so a forgotten
-      # manual bump can never fail the pipeline again. (server.json needs
-      # no injection: publish-mcp-registry syncs it from pkg/npm.)
       - name: Sync the PyPI version to the release version
         env:
           RELEASE_VERSION: ${{ inputs.version }}
@@ -637,13 +612,6 @@ jobs:
           sed -i "s/^version = \".*\"/version = \"$V\"/" pkg/pypi/pyproject.toml
           grep -q "^version = \"$V\"" pkg/pypi/pyproject.toml
 
-      - name: Fetch the same-run npm tarball
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: npm-wrapper
-          path: ${{ runner.temp }}/npm-wrapper
-
-      # Finish the Python build and metadata checks before any registry upload.
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -667,7 +635,33 @@ jobs:
           PIP_NO_INDEX=1 "$publish_python" -m build --no-isolation
           "$publish_python" -m twine check dist/*
 
-      # ── npm ──────────────────────────────────────────────────
+      - name: Preserve the PyPI distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pypi-wrapper
+          path: |
+            pkg/pypi/dist/*.whl
+            pkg/pypi/dist/*.tar.gz
+          if-no-files-found: error
+          overwrite: true
+
+  # ── 8b. Publish the verified package wrappers ─────────────────
+  # Keep the existing npm-first order. Both wrappers must be built and
+  # validated before either registry can receive packages.
+  publish-npm:
+    needs: [prepare-registries]
+    if: ${{ !cancelled() && !failure() && needs.prepare-registries.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # for npm provenance
+    steps:
+      - name: Fetch the same-run npm tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-wrapper
+          path: ${{ runner.temp }}/npm-wrapper
+
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -707,6 +701,34 @@ jobs:
             npm dist-tag add "codebase-memory-mcp@$V" next
           fi
 
+  publish-pypi:
+    needs: [prepare-registries, publish-npm]
+    if: ${{ !cancelled() && !failure() && needs.prepare-registries.result == 'success' && needs.publish-npm.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Fetch the same-run PyPI distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pypi-wrapper
+          path: ${{ runner.temp }}/pypi-wrapper
+
+      - name: Install the hash-pinned PyPI upload toolchain
+        working-directory: pkg/pypi
+        run: |
+          python -m venv "$RUNNER_TEMP/pypi-publish"
+          "$RUNNER_TEMP/pypi-publish/bin/python" -m pip install --require-hashes --only-binary=:all: -r requirements-publish.txt
+
       - name: Publish to PyPI
         working-directory: pkg/pypi
         env:
@@ -716,7 +738,8 @@ jobs:
         # re-run after partial success must treat already-uploaded files
         # as done, not as a fatal collision.
         run: |
-          "$RUNNER_TEMP/pypi-publish/bin/python" -m twine upload --non-interactive --skip-existing dist/*
+          "$RUNNER_TEMP/pypi-publish/bin/python" -m twine upload --non-interactive --skip-existing \
+            "$RUNNER_TEMP"/pypi-wrapper/*.whl "$RUNNER_TEMP"/pypi-wrapper/*.tar.gz
 
   # ── 8c. Publish server.json to the official MCP Registry ──────
   # Runs after npm + PyPI so the registry can verify package ownership
@@ -742,10 +765,10 @@ jobs:
   # exactly — the registry still cannot block the release, it just runs after
   # the assets it validates actually exist to the outside world.
   publish-mcp-registry:
-    needs: [publish-registries, publish-final]
+    needs: [publish-pypi, publish-final]
     # Skipped for prereleases: the MCP Registry has no channel concept, so an
     # RC would present itself as the current version to every registry consumer.
-    if: ${{ !cancelled() && !failure() && needs.publish-registries.result == 'success' && needs.publish-final.result == 'success' && !contains(inputs.version, '-') }}
+    if: ${{ !cancelled() && !failure() && needs.publish-pypi.result == 'success' && needs.publish-final.result == 'success' && !contains(inputs.version, '-') }}
     runs-on: ubuntu-latest
     permissions:
       id-token: write   # GitHub OIDC auth to the MCP Registry
@@ -820,8 +843,8 @@ jobs:
 
   # ── 9. Recheck and un-draft (after npm + PyPI succeed) ────────
   publish-final:
-    needs: [prepare-publication, publish-registries]
-    if: ${{ !cancelled() && !failure() && needs.prepare-publication.result == 'success' && needs.publish-registries.result == 'success' }}
+    needs: [prepare-publication, publish-pypi]
+    if: ${{ !cancelled() && !failure() && needs.prepare-publication.result == 'success' && needs.publish-pypi.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
