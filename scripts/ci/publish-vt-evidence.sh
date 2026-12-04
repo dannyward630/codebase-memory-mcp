@@ -42,18 +42,30 @@ publish_copy "$VT_ASSOCIATIONS" cbm-release-scan-associations-v3 virustotal-asso
 publish_copy "$VT_EXPECTED_SCAN_SET" cbm-release-scan-set-v2 virustotal-scan-set.tsv
 publish_copy "$VT_RESULTS_PATH" cbm-virustotal-results-v2 virustotal-results.tsv
 
-for name in virustotal-associations.tsv virustotal-results.tsv virustotal-scan-set.tsv; do
+file_sha256() {
     if command -v sha256sum >/dev/null 2>&1; then
-        digest=$(sha256sum "$WORK/$name" | awk '{print $1}')
+        sha256sum "$1" | awk '{print $1}'
     elif command -v shasum >/dev/null 2>&1; then
-        digest=$(shasum -a 256 "$WORK/$name" | awk '{print $1}')
+        shasum -a 256 "$1" | awk '{print $1}'
     else
         echo "publish-vt-evidence: no SHA-256 tool is available" >&2
-        exit 1
+        return 1
     fi
+}
+
+for name in virustotal-associations.tsv virustotal-results.tsv virustotal-scan-set.tsv; do
+    digest=$(file_sha256 "$WORK/$name")
     printf '%s  %s\n' "$digest" "$name" >> "$WORK/virustotal-evidence-checksums.txt"
 done
 chmod 0644 "$WORK/virustotal-evidence-checksums.txt"
+
+if [ -n "${VT_ASSET_CHECKSUMS_PATH:-}" ]; then
+    digest=$(file_sha256 "$WORK/virustotal-evidence-checksums.txt")
+    {
+        cat "$WORK/virustotal-evidence-checksums.txt"
+        printf '%s  %s\n' "$digest" virustotal-evidence-checksums.txt
+    } > "$VT_ASSET_CHECKSUMS_PATH"
+fi
 
 gh release upload "$VERSION" \
     "$WORK/virustotal-associations.tsv" \

@@ -351,6 +351,15 @@ for token in ("release-candidates.tsv", "virustotal-candidate-results.tsv",
         failures.append(
             f"release verify: existing candidate evidence is not reused: {token}")
 
+evidence_manifest_steps = (
+    "VT_ASSET_CHECKSUMS_PATH:",
+    "scripts/ci/publish-vt-evidence.sh",
+    "name: vt-asset-checksums",
+)
+positions = [verify_body.find(step) for step in evidence_manifest_steps]
+if -1 in positions or positions != sorted(positions):
+    failures.append("release verify: preserve the digest manifest for public scan evidence")
+
 draft_checks = (
     "name: release-checksums",
     'cmp -s "$TRUSTED_CHECKSUMS" "$RUNNER_TEMP/checksums.txt"',
@@ -384,10 +393,14 @@ for job, dependencies in (
 
 for job, steps in (
     ("prepare-publication", ("name: release-asset-checksums",
+                             "name: vt-asset-checksums",
                              "scripts/ci/publish-legacy-aliases.sh",
-                             "scripts/ci/verify-draft-release-assets.sh")),
+                             "scripts/ci/verify-draft-release-assets.sh",
+                             "/vt-asset-checksums.txt\"")),
     ("publish-final", ("name: release-asset-checksums",
+                       "name: vt-asset-checksums",
                        "scripts/ci/verify-draft-release-assets.sh",
+                       "/vt-asset-checksums.txt\"",
                        "gh release edit")),
 ):
     body = blocks.get(job, "")
@@ -471,4 +484,57 @@ for pages, expected_status, diagnostic in (
                             text=True, capture_output=True)
     assert result.returncode == expected_status and diagnostic in result.stdout + result.stderr, result
 print("PASS: final asset verification checks every upload and rejects unexpected assets")
+PY
+
+python3 - "$BASH" "$ROOT/scripts/ci" "$scratch/checksums.txt" <<'PY'
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+bash, scripts, package_manifest = map(Path, sys.argv[1:])
+verifier = scripts / "verify-release-asset-digests.py"
+with TemporaryDirectory() as directory:
+    work = Path(directory)
+    uploaded = work / "uploaded"
+    uploaded.mkdir()
+    gh = work / "gh"
+    gh.write_text(
+        '#!/usr/bin/env bash\nset -euo pipefail\n'
+        '[[ "$1 $2" == "release upload" ]]\nshift 3\n'
+        'cp -- "${@:1:4}" "$UPLOADED/"\n'
+    )
+    gh.chmod(0o755)
+    env = dict(os.environ, PATH=os.pathsep.join((str(work), os.environ["PATH"])),
+               UPLOADED=uploaded.as_posix(),
+               VERSION="v1.2.3", GITHUB_REPOSITORY="example/project", GH_TOKEN="fixture")
+    for variable, marker in (
+        ("VT_ASSOCIATIONS", "cbm-release-scan-associations-v3"),
+        ("VT_EXPECTED_SCAN_SET", "cbm-release-scan-set-v2"),
+        ("VT_RESULTS_PATH", "cbm-virustotal-results-v2"),
+    ):
+        path = work / variable
+        path.write_text(f"# {marker}\nfixture evidence\n")
+        env[variable] = path.as_posix()
+    evidence_manifest = work / "vt-asset-checksums.txt"
+    env["VT_ASSET_CHECKSUMS_PATH"] = evidence_manifest.as_posix()
+    subprocess.run([bash, scripts / "publish-vt-evidence.sh"], env=env, check=True)
+
+    packaged = [{"name": name, "state": "uploaded", "digest": f"sha256:{digest}"}
+                for digest, name in (line.split() for line in package_manifest.read_text().splitlines())]
+    evidence = [{"name": path.name, "state": "uploaded",
+                 "digest": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()}
+                for path in sorted(uploaded.iterdir())]
+    assert len(evidence) == 4
+    command = [sys.executable, verifier, package_manifest, evidence_manifest]
+    subprocess.run(command, input=json.dumps([packaged, evidence]), text=True, check=True)
+    for index, asset in enumerate(evidence):
+        altered = {**asset, "digest": "sha256:" + "0" * 64}
+        pages = [packaged, evidence[:index] + [altered] + evidence[index + 1:]]
+        result = subprocess.run(command, input=json.dumps(pages), text=True, capture_output=True)
+        assert result.returncode == 1 and f"digest mismatch: {asset['name']}" in result.stderr, result
+print("PASS: complete release verification covers all uploaded VirusTotal evidence bytes")
 PY

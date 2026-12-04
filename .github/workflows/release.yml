@@ -296,12 +296,12 @@ jobs:
             cosign sign-blob --yes --bundle "${f}.bundle" "$f"
           done
 
-      - name: Record every release asset digest
+      - name: Record packaged release asset digests
         run: |
           cat checksums.txt > release-asset-checksums.txt
           sha256sum checksums.txt sbom.json *.bundle >> release-asset-checksums.txt
 
-      - name: Preserve the complete release asset manifest
+      - name: Preserve the packaged release asset manifest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-asset-checksums
@@ -482,7 +482,15 @@ jobs:
           VT_EXPECTED_SCAN_SET: binaries/scan-set.tsv
           VT_ASSOCIATIONS: binaries/associations.tsv
           VT_RESULTS_PATH: binaries/vt-results.tsv
+          VT_ASSET_CHECKSUMS_PATH: ${{ runner.temp }}/vt-asset-checksums.txt
         run: bash scripts/ci/publish-vt-evidence.sh
+
+      - name: Preserve the VirusTotal release asset manifest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vt-asset-checksums
+          path: ${{ runner.temp }}/vt-asset-checksums.txt
+          if-no-files-found: error
 
       # Candidate bytes were scanned before smoke/soak and the verifier above
       # proved every packaged executable has the selected candidate SHA-256.
@@ -515,6 +523,12 @@ jobs:
           name: release-asset-checksums
           path: ${{ runner.temp }}/verified-release-assets
 
+      - name: Fetch same-run VirusTotal asset checksums
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vt-asset-checksums
+          path: ${{ runner.temp }}/verified-release-assets
+
       # Legacy ui-* aliases let 0.9.x updaters use the verified archives (#1538).
       - name: Upload legacy ui-* archive aliases to the draft
         env:
@@ -526,7 +540,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
-        run: bash scripts/ci/verify-draft-release-assets.sh "$VERSION" "$GITHUB_REPOSITORY" "$RUNNER_TEMP/verified-release-assets/release-asset-checksums.txt"
+        run: |
+          bash scripts/ci/verify-draft-release-assets.sh "$VERSION" "$GITHUB_REPOSITORY" \
+            "$RUNNER_TEMP/verified-release-assets/release-asset-checksums.txt" \
+            "$RUNNER_TEMP/verified-release-assets/vt-asset-checksums.txt"
 
   # ── 8a. Publish package wrappers (npm + PyPI) ────────────────
   # Wrappers in pkg/npm and pkg/pypi download the released binary at
@@ -755,13 +772,20 @@ jobs:
           name: release-asset-checksums
           path: ${{ runner.temp }}/verified-release-assets
 
+      - name: Fetch same-run VirusTotal asset checksums
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vt-asset-checksums
+          path: ${{ runner.temp }}/verified-release-assets
+
       - name: Un-draft GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
           bash scripts/ci/verify-draft-release-assets.sh "$VERSION" "$GITHUB_REPOSITORY" \
-            "$RUNNER_TEMP/verified-release-assets/release-asset-checksums.txt"
+            "$RUNNER_TEMP/verified-release-assets/release-asset-checksums.txt" \
+            "$RUNNER_TEMP/verified-release-assets/vt-asset-checksums.txt"
           gh release edit "$VERSION" --draft=false --repo "$GITHUB_REPOSITORY"
 
   # The nested module's pkg/go/v* tag makes the version discoverable by
