@@ -220,7 +220,7 @@ These environment variables affect runtime behavior:
 
 | Variable | Default | Description |
 |---|---|---|
-| `CBM_ALLOWED_ROOT` | *(unset)* | Confine indexing to paths that resolve within this directory. The boundary applies to MCP `index_repository`, the graph UI's `POST /api/index`, and automatic indexing and watcher registration when an MCP session starts. Built-in workspace checks also apply when this variable is unset. |
+| `CBM_ALLOWED_ROOT` | *(unset)* | Add a directory to the indexing allowlist for this session. A path must resolve within this directory or a locally recorded allowed root when either is configured. MCP `index_repository`, the graph UI's `POST /api/index`, and MCP session-start indexing and watcher registration all apply the workspace checks. |
 | `CBM_CACHE_DIR` | `~/.cache/codebase-memory-mcp` | Override the cache directory used for indexes, `_config.db`, and UI `config.json`. |
 | `CBM_DIAGNOSTICS` | `false` | Enable periodic `snapshot.json` and retained `trajectory.ndjson` below a fresh owner-private directory in the system temp directory. The daemon records the randomized paths in the `diagnostics.start` discovery record (a single JSON line) in `${CBM_CACHE_DIR}/logs/cbm-daemon.log`; that one record is emitted even when `CBM_LOG_LEVEL` suppresses ordinary logging, so the paths always remain discoverable. |
 | `CBM_DOWNLOAD_URL` | GitHub releases | Override the update download URL. |
@@ -282,10 +282,11 @@ which is also much faster than a 9p-mounted Windows drive.
 Environment used by daemon-owned components—such as diagnostics, daemon logging, and process-wide indexing resource limits—is captured from the first daemon-backed session that starts the daemon. Later sessions join the existing process and cannot replace those values. To change them, close every daemon-backed session, update the relevant agent configurations consistently, and restart a session. `CBM_ALLOWED_ROOT` remains session-specific, a conflicting `CBM_CACHE_DIR` is rejected, and a one-shot CLI command is not exempt from the rule above: it connects to the coordination daemon like any other session, starting one if none is running, so its own environment becomes the captured daemon-owned environment only when its invocation is the one that starts the daemon — joining an already-running daemon, it inherits that daemon's already-captured values instead.
 
 
-### Roots that are always refused
+### Workspace root checks
 
-Independently of `CBM_ALLOWED_ROOT`, some directories are refused as an indexing
-root because they are too broad or too sensitive to index as a unit:
+Workspace checks apply even with no configured or recorded allowed roots.
+Some directories are refused by default because they are too broad or too
+sensitive to index as a unit:
 
 - a filesystem root, a Windows drive root, or a UNC share root;
 - a top-level system tree — `/etc`, `/var`, `/usr`, `/home`, `/Users`, and on
@@ -307,9 +308,9 @@ example a container or build machine that keeps its project in `/work`, `/app` o
 `/src`, by approving that exact path in a terminal:
 `codebase-memory-mcp allow-root --approve-broad /work`. The approval is recorded
 like any other allowed root, listed as `(approved broad)` by `allow-root --list`,
-and covers no other top-level directory; as with any recorded root, indexing is
-then confined to the recorded roots. Filesystem, drive and share roots cannot be
-approved.
+and covers no other top-level directory. The recorded roots and the session's
+`CBM_ALLOWED_ROOT` together define the allowed area. Filesystem, drive and share
+roots cannot be approved.
 
 Two limits are worth stating plainly. This constrains *scope*, not
 *sensitivity*: inside a root that is allowed, every file the process can read may
