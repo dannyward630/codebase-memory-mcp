@@ -361,7 +361,6 @@ positions = [verify_body.find(token) for token in draft_checks]
 if -1 in positions or positions != sorted(positions):
     failures.append("release verify: check the draft manifest and assets against the same-run checksums before extraction")
 
-final_body = blocks.get("publish-final", "")
 asset_manifest_steps = (
     "name: Sign artifacts",
     "sha256sum checksums.txt sbom.json *.bundle >> release-asset-checksums.txt",
@@ -372,15 +371,29 @@ positions = [draft_body.find(token) for token in asset_manifest_steps]
 if -1 in positions or positions != sorted(positions):
     failures.append("release-draft: record and preserve the complete asset manifest after signing")
 
-final_checks = (
-    "name: release-asset-checksums",
-    "scripts/ci/publish-legacy-aliases.sh",
-    "scripts/ci/verify-release-asset-digests.py",
-    "gh release edit",
-)
-positions = [final_body.find(token) for token in final_checks]
-if -1 in positions or positions != sorted(positions):
-    failures.append("publish-final: verify the uploaded assets after aliasing and before publishing")
+for job, dependencies in (
+    ("prepare-publication", ("verify",)),
+    ("publish-registries", ("prepare-publication",)),
+    ("publish-final", ("prepare-publication", "publish-registries")),
+):
+    if needs(job) != "[" + ", ".join(dependencies) + "]":
+        failures.append(f"{job}: must depend on {', '.join(dependencies)}")
+    for dependency in dependencies:
+        if f"&& needs.{dependency}.result == 'success'" not in cond(job):
+            failures.append(f"{job}: must require {dependency} to succeed")
+
+for job, steps in (
+    ("prepare-publication", ("name: release-asset-checksums",
+                             "scripts/ci/publish-legacy-aliases.sh",
+                             "scripts/ci/verify-draft-release-assets.sh")),
+    ("publish-final", ("name: release-asset-checksums",
+                       "scripts/ci/verify-draft-release-assets.sh",
+                       "gh release edit")),
+):
+    body = blocks.get(job, "")
+    positions = [body.find(step) for step in steps]
+    if -1 in positions or positions != sorted(positions):
+        failures.append(f"{job}: must verify the uploaded assets in the expected step order")
 
 if failures:
     for f in failures:
