@@ -27,6 +27,7 @@ trap 'cbm_test_runtime_cleanup "$BINARY"; [ -z "$BENCH_TMP" ] || rm -rf -- "$BEN
 BENCH_TMP=$(mktemp -d)
 INDEX_ERR="$BENCH_TMP/index-stderr.log"
 DAEMON_START_LOG="$BENCH_TMP/daemon-start.log"
+QUERY_ERR="$BENCH_TMP/query-stderr.log"
 
 # Its output is kept for the failure path: the product names why a daemon did
 # not start, and that is the part an operator needs.
@@ -77,24 +78,42 @@ echo ""
 run_case() {
     local label="$1"
     local request="$2"
-    local start end elapsed_ms result
+    local start end elapsed_ms result rc=0 count
 
     start=$(date +%s%3N)
-    result=$(printf '%s\n' "$request" | "$BINARY" 2>/dev/null || true)
+    result=$(printf '%s\n' "$request" | "$BINARY" 2>"$QUERY_ERR") || rc=$?
     end=$(date +%s%3N)
     elapsed_ms=$(( end - start ))
+    if [ "$rc" -ne 0 ]; then
+        printf 'Benchmark query %s failed with exit status %s\n' "$label" "$rc" >&2
+        cat "$QUERY_ERR" >&2
+        return 1
+    fi
 
-    local count
-    count=$(echo "$result" | python3 -c "
-import sys, json
+    if ! count=$(printf '%s\n' "$result" | python3 -c '
+import json
+import re
+import sys
+
+response = json.load(sys.stdin)
+result = response.get("result")
+if "error" in response or not isinstance(result, dict) or result.get("isError"):
+    sys.exit("search_graph did not succeed")
+text = result["content"][0]["text"]
 try:
-    d = json.load(sys.stdin)
-    content = d.get('result', {}).get('content', [{}])[0].get('text', '{}')
-    obj = json.loads(content)
-    print(obj.get('total', obj.get('count', '?')))
-except Exception:
-    print('?')
-" 2>/dev/null || echo "?")
+    payload = json.loads(text)
+except json.JSONDecodeError:
+    match = re.search(r"^total:[ \t]+([0-9]+)[ \t]*$", text, re.MULTILINE)
+    total = int(match[1]) if match else None
+else:
+    total = payload.get("total", payload.get("count"))
+if type(total) is not int or total < 0:
+    sys.exit("search_graph returned no valid result count")
+print(total)
+'); then
+        printf 'Benchmark query %s returned no usable result\n' "$label" >&2
+        return 1
+    fi
 
     printf "  %-55s %5dms  (total=%s)\n" "$label" "$elapsed_ms" "$count"
 }
