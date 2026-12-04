@@ -362,8 +362,18 @@ if -1 in positions or positions != sorted(positions):
     failures.append("release verify: check the draft manifest and assets against the same-run checksums before extraction")
 
 final_body = blocks.get("publish-final", "")
+asset_manifest_steps = (
+    "name: Sign artifacts",
+    "sha256sum checksums.txt sbom.json *.bundle >> release-asset-checksums.txt",
+    "name: release-asset-checksums",
+    "uses: softprops/action-gh-release@",
+)
+positions = [draft_body.find(token) for token in asset_manifest_steps]
+if -1 in positions or positions != sorted(positions):
+    failures.append("release-draft: record and preserve the complete asset manifest after signing")
+
 final_checks = (
-    "name: release-checksums",
+    "name: release-asset-checksums",
     "scripts/ci/publish-legacy-aliases.sh",
     "scripts/ci/verify-release-asset-digests.py",
     "gh release edit",
@@ -420,22 +430,32 @@ import subprocess
 import sys
 
 script, manifest = map(Path, sys.argv[1:])
-digest = hashlib.sha256(b"fixture container").hexdigest()
-manifest.write_text(f"{digest}  cbm.zip\n{digest}  cbm-ui.zip\n", encoding="ascii")
-alias = {"name": "cbm-ui.zip", "state": "uploaded", "digest": f"sha256:{digest}"}
-archive = {**alias, "name": "cbm.zip"}
-checksums = {**alias, "name": "checksums.txt",
-             "digest": "sha256:" + hashlib.sha256(manifest.read_bytes()).hexdigest()}
+files = {
+    "cbm.zip": b"fixture container",
+    "cbm-ui.zip": b"fixture container",
+    "checksums.txt": b"fixture public checksums",
+    "sbom.json": b"fixture SBOM",
+    "cbm.zip.bundle": b"fixture signature bundle",
+}
+digests = {name: hashlib.sha256(contents).hexdigest() for name, contents in files.items()}
+manifest.write_text("".join(f"{digest}  {name}\n" for name, digest in digests.items()), encoding="ascii")
+archive, alias, checksums, sbom, signature = (
+    {"name": name, "state": "uploaded", "digest": f"sha256:{digest}"}
+    for name, digest in digests.items()
+)
 
 for pages, expected_status, diagnostic in (
-    ([[archive], [alias, checksums]], 0, "Verified GitHub digests for 3 release assets"),
-    ([[archive, checksums]], 1, "missing or incomplete release asset: cbm-ui.zip"),
-    ([[archive, {**alias, "state": "starter"}, checksums]], 1, "missing or incomplete release asset: cbm-ui.zip"),
-    ([[archive, {**alias, "digest": None}, checksums]], 1, "release asset digest mismatch: cbm-ui.zip"),
-    ([[archive, alias, {**checksums, "digest": archive["digest"]}]], 1, "release asset digest mismatch: checksums.txt"),
+    ([[archive, signature], [alias, checksums, sbom]], 0, "Verified GitHub digests for 5 release assets"),
+    ([[archive, checksums, sbom, signature]], 1, "missing or incomplete release asset: cbm-ui.zip"),
+    ([[archive, {**alias, "state": "starter"}, checksums, sbom, signature]], 1, "missing or incomplete release asset: cbm-ui.zip"),
+    ([[archive, {**alias, "digest": None}, checksums, sbom, signature]], 1, "release asset digest mismatch: cbm-ui.zip"),
+    ([[archive, alias, {**checksums, "digest": archive["digest"]}, sbom, signature]], 1, "release asset digest mismatch: checksums.txt"),
+    ([[archive, alias, checksums, {**sbom, "digest": archive["digest"]}, signature]], 1, "release asset digest mismatch: sbom.json"),
+    ([[archive, alias, checksums, sbom, {**signature, "digest": None}]], 1, "release asset digest mismatch: cbm.zip.bundle"),
+    ([[archive, alias, checksums, sbom, signature], [{**archive, "name": "notes.txt"}]], 1, "unexpected release asset: notes.txt"),
 ):
     result = subprocess.run([sys.executable, script, manifest], input=json.dumps(pages),
                             text=True, capture_output=True)
     assert result.returncode == expected_status and diagnostic in result.stdout + result.stderr, result
-print("PASS: final asset verification checks every page, legacy aliases, and checksums.txt")
+print("PASS: final asset verification checks every upload and rejects unexpected assets")
 PY

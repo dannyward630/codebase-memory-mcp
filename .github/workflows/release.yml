@@ -296,6 +296,18 @@ jobs:
             cosign sign-blob --yes --bundle "${f}.bundle" "$f"
           done
 
+      - name: Record every release asset digest
+        run: |
+          cat checksums.txt > release-asset-checksums.txt
+          sha256sum checksums.txt sbom.json *.bundle >> release-asset-checksums.txt
+
+      - name: Preserve the complete release asset manifest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-asset-checksums
+          path: release-asset-checksums.txt
+          if-no-files-found: error
+
       - name: Delete existing release
         if: ${{ inputs.replace }}
         env:
@@ -709,11 +721,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Fetch same-run release checksums
+      - name: Fetch same-run release asset checksums
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-checksums
-          path: ${{ runner.temp }}/verified-release-checksums
+          name: release-asset-checksums
+          path: ${{ runner.temp }}/verified-release-assets
 
       # Legacy ui-* aliases let 0.9.x updaters use the verified archives (#1538).
       - name: Publish legacy ui-* archive aliases
@@ -735,7 +747,7 @@ jobs:
           fi
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" |
             python3 scripts/ci/verify-release-asset-digests.py \
-              "$RUNNER_TEMP/verified-release-checksums/checksums.txt"
+              "$RUNNER_TEMP/verified-release-assets/release-asset-checksums.txt"
           gh release edit "$VERSION" --draft=false --repo "$GITHUB_REPOSITORY"
 
   # The nested module's pkg/go/v* tag makes the version discoverable by
