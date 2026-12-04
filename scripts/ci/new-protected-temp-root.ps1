@@ -27,11 +27,12 @@ there need the same treatment or the activation transaction's source-directory
 policy refuses them.
 
 .PARAMETER PruneStale
-Remove earlier roots sharing this prefix before creating the new one. Intended
-for the long-lived VM, where roots accumulate; a fresh runner has none.
+Remove earlier protected roots owned by this user with the same prefix and a
+generated GUID suffix. Intended for the long-lived VM, where roots accumulate.
 #>
 [CmdletBinding()]
 param(
+    [ValidatePattern('\A[A-Za-z0-9][A-Za-z0-9._-]*\z')]
     [string]$Prefix = 'cbm-tmp-',
     [string[]]$ProtectDir = @(),
     [switch]$PruneStale
@@ -43,13 +44,22 @@ $ErrorActionPreference = 'Stop'
 $securityModule = Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1'
 Import-Module -Name $securityModule
 
+$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
 if ($PruneStale) {
-    Get-ChildItem -LiteralPath $env:USERPROFILE -Directory -Filter "$Prefix*" `
-        -ErrorAction SilentlyContinue |
-        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    $profileDirectory = Get-Item -LiteralPath $env:USERPROFILE
+    $rootName = '\A' + [regex]::Escape($Prefix) + '[0-9a-f]{32}\z'
+    foreach ($candidate in Get-ChildItem -LiteralPath $profileDirectory.FullName -Directory -Filter "$Prefix*") {
+        if ($candidate.Name -cnotmatch $rootName -or $candidate.Parent.FullName -ne $profileDirectory.FullName -or
+            ($candidate.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            continue
+        }
+        $acl = Microsoft.PowerShell.Security\Get-Acl -LiteralPath $candidate.FullName -ErrorAction SilentlyContinue
+        if ($acl -and $acl.AreAccessRulesProtected -and $acl.GetOwner([Security.Principal.SecurityIdentifier]) -eq $sid) {
+            Remove-Item -LiteralPath $candidate.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
-$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
 $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
     $sid,
     [System.Security.AccessControl.FileSystemRights]::FullControl,
