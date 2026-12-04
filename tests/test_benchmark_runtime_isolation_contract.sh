@@ -66,7 +66,13 @@ fi
 if [[ $# -eq 0 && -n "${CBM_BENCH_GRAPH_LOG-}" ]]; then
     IFS= read -r request || exit 1
     printf '%s\n' "$request" >> "$CBM_BENCH_GRAPH_LOG"
-    printf '%s\n' '{"result":{"content":[{"text":"{\"total\":1}"}]}}'
+    case "${CBM_BENCH_GRAPH_FAILURE-}" in
+        process) echo 'probe: graph process failed' >&2; exit 7 ;;
+        rpc) printf '%s\n' '{"error":{"code":-32603,"message":"probe failed"}}' ;;
+        tool) printf '%s\n' '{"result":{"isError":true,"content":[{"text":"probe failed"}]}}' ;;
+        response) printf '%s\n' '{"result":{"content":[{"text":"no usable count"}]}}' ;;
+        *) printf '%s\n' '{"result":{"isError":false,"content":[{"text":"nodes: []\ntotal: 0\n"}]}}' ;;
+    esac
 fi
 exit 0
 EOF
@@ -375,6 +381,8 @@ CBM_BENCH_PROBE_PROJECT_JSON='{"project":"repo \"notes\" \\ draft"}' \
     "$ROOT/scripts/benchmark-search-graph.sh" "$ENV_PROBE" "$REPO" \
     > "$WORKDIR/graph.out" 2>&1 || fail "benchmark-search-graph rejected a valid project name"
 assert_isolated "benchmark-search-graph (JSON project)" "$GRAPH_ENV_LOG"
+[[ $(grep -c '(total=0)' "$WORKDIR/graph.out") -eq 8 ]] ||
+    fail "graph benchmark did not report the result counts from tree responses"
 python3 - "$GRAPH_LOG" <<'PY' || fail "graph benchmark changed the project name in its requests"
 import json
 import sys
@@ -385,5 +393,24 @@ assert len(calls) == 8, calls
 assert all(call['name'] == 'search_graph' for call in calls), calls
 assert all(call['arguments']['project'] == 'repo "notes" \\ draft' for call in calls), calls
 PY
+
+for failure in process rpc tool response; do
+    graph_output="$WORKDIR/graph-$failure.out"
+    if CBM_BENCH_ENV_PROBE="$WORKDIR/graph-$failure-environment.log" \
+        CBM_BENCH_GRAPH_LOG="$WORKDIR/graph-$failure-requests.log" \
+        CBM_BENCH_PROBE_PROJECT_JSON='{"project":"probe"}' \
+        CBM_BENCH_GRAPH_FAILURE="$failure" \
+        "$ROOT/scripts/benchmark-search-graph.sh" "$ENV_PROBE" "$REPO" \
+        > "$graph_output" 2>&1; then
+        fail "graph benchmark accepted a $failure failure"
+    fi
+    grep -q 'Benchmark query name_pattern=' "$graph_output" ||
+        fail "graph benchmark did not name the failed $failure query"
+    if grep -q '(total=' "$graph_output"; then
+        fail "graph benchmark reported a timing for the failed $failure query"
+    fi
+done
+grep -q 'probe: graph process failed' "$WORKDIR/graph-process.out" ||
+    fail "graph benchmark lost the failed process stderr"
 
 echo "PASS: benchmark harnesses isolate their daemon runtime and cache from the caller"
