@@ -245,6 +245,22 @@ verifies the signature, and `checksums.txt` pins the bytes. The release notes
 carry a durable VirusTotal link for every executable candidate, including any
 tolerated detection — we publish those results whether or not they are clean.
 
+If Defender quarantines a file, leave it quarantined and keep Defender enabled.
+For an accessible copy of the official release archive, calculate the hash
+without running or extracting it:
+
+```powershell
+Get-FileHash -LiteralPath '.\codebase-memory-mcp-windows-amd64.zip' -Algorithm SHA256
+```
+
+Compare the full 64-character SHA-256 with the entry for that exact archive
+and release in the verified `checksums.txt`. An archive hash applies to the
+archive itself. Check an executable hash against the selected executable in
+`release-selection.tsv` for the matching platform. If an expected hash differs,
+stop and use the private [reporting process](#reporting-a-vulnerability). A
+matching hash establishes file identity. [Microsoft's analysis portal](https://www.microsoft.com/en-us/wdsi/filesubmission)
+can review the detection if it persists.
+
 You can also rebuild from source and compare: `scripts/build.sh --with-ui`
 produces the shipped composition.
 
